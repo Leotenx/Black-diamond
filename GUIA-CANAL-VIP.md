@@ -11,6 +11,12 @@ O que fica a funcionar:
   certos, sem abrir muitas**: confiança ≥ 65, tendência EMA alinhada, MACD
   ou estrutura a favor e RSI sem extremo. Horário sem momento certo fica
   sem sinal — num dia normal espera-se algo como 5–10, depende do mercado.
+- **Sem operações de 15m:** a rotação de timeframes passa a ser só
+  **30m**, 1h e 4h (de dia: 6× 30m, 5× 1h, 4× 4h; à noite o BTC:
+  5× 30m, 3× 1h, 1× 4h). Não muda a quantidade — são os mesmos
+  horários de hora a hora e o mesmo limite de até 15/dia, só muda o
+  gráfico de onde sai cada operação. O site também já não mostra
+  cartões 15m: só 30m, 1h e 4h de XAU/USD e BTC/USD.
 - Cada operação VIP é acompanhada do início ao fim: quando o preço toca no
   **TP1, TP2 ou TP3**, o bot avisa no canal privado (**✅ TP1 atingido**, etc.,
   em resposta à mensagem da operação); se bater no **SL**, avisa também
@@ -73,9 +79,9 @@ entra no canal VIP e olha para o endereço da página — o número que começa 
 1. Descompacta o ZIP novo que te mandei.
 2. GitHub → repositório **Black-diamond** → **Upload files** → seleciona **todos**
    os ficheiros soltos (não o ZIP fechado; é importante irem juntos
-   `indicators.js` — é onde está o SL mais longe —, `telegram-vip.js`
-   — é onde está o BTC 24h —,
-   `trade-chart.js` e `server.js`) → **Commit changes**.
+   `telegram-vip.js` — é onde está a rotação sem 15m (30m/1h/4h) e o BTC 24h —,
+   `server.js` — é onde estão os cartões 30m/1h/4h do site —, `index.html`,
+   `sw.js`, `indicators.js` e `trade-chart.js`) → **Commit changes**.
    Os com o mesmo nome são substituídos;
    contas, cores e o bot copiador ficam iguais. Não é preciso nenhuma
    variável nova no Render para as fotos do gráfico.

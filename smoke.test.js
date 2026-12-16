@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert';import {analyze,atr,SL_ATR_MULTIPLIER,SL_MIN_PCT,SL_MAX_PCT} from './indicators.js';
 test('motor gera sinal coerente',()=>{
  const cs=Array.from({length:120},(_,i)=>{const c=100+i*0.5+Math.sin(i/5);return{t:Date.now()+i*900000,o:c-0.2,h:c+0.6,l:c-0.6,c,v:10}});
- const s=analyze('BTCUSD','15m',cs);
+ const s=analyze('BTCUSD','30m',cs);
  assert.ok(['BUY','SELL'].includes(s.direction));
  assert.ok(s.confidenceScore>=50&&s.confidenceScore<=95);
  if(s.direction==='BUY')assert.ok(s.stopLoss<s.entry&&s.entry<s.takeProfit1&&s.takeProfit1<s.takeProfit3);
@@ -14,7 +14,7 @@ test('SL mais longe: 1.6x ATR (+33% vs 1.2x) e TP1/TP2/TP3 a 1:1/1:2/1:3 da nova
  assert.equal(SL_MIN_PCT,0.0013);
  assert.equal(SL_MAX_PCT,0.02);
  const cs=Array.from({length:120},(_,i)=>{const c=100+i*0.5+Math.sin(i/5);return{t:Date.now()+i*900000,o:c-0.2,h:c+0.6,l:c-0.6,c,v:10}});
- const s=analyze('BTCUSD','15m',cs);
+ const s=analyze('BTCUSD','30m',cs);
  const price=cs.at(-1).c;
  const expected=Math.min(Math.max(atr(cs)*SL_ATR_MULTIPLIER,price*SL_MIN_PCT),price*SL_MAX_PCT);
  const slDist=Math.abs(s.entry-s.stopLoss);
@@ -29,11 +29,11 @@ test('SL mais longe: 1.6x ATR (+33% vs 1.2x) e TP1/TP2/TP3 a 1:1/1:2/1:3 da nova
 test('SL respeita chão mínimo e teto de segurança',()=>{
  // Velas quase paradas: ATR minúsculo -> manda o chão de 0.13% do preço.
  const flat=Array.from({length:120},(_,i)=>({t:Date.now()+i*900000,o:100,h:100.01,l:99.99,c:100,v:10}));
- const s1=analyze('XAUUSD','15m',flat);
+ const s1=analyze('XAUUSD','30m',flat);
  assert.ok(Math.abs(Math.abs(s1.entry-s1.stopLoss)-100*SL_MIN_PCT)<=0.011,'chão mínimo aplicado');
  // Velas selvagens: ATR enorme -> manda o teto de 2% do preço.
  const wild=Array.from({length:120},(_,i)=>{const c=100+(i%2?8:-8);return{t:Date.now()+i*900000,o:c,h:c+10,l:c-10,c,v:10}});
- const s2=analyze('XAUUSD','15m',wild);
+ const s2=analyze('XAUUSD','30m',wild);
  const price2=wild.at(-1).c;
  assert.ok(Math.abs(Math.abs(s2.entry-s2.stopLoss)-price2*SL_MAX_PCT)<=0.011,'teto de segurança aplicado');
 });

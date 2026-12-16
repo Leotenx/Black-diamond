@@ -39,23 +39,31 @@
 //    de velas falhar, tenta outra vez no ciclo seguinte, nunca inventa
 //    velas. TELEGRAM_VIP_CHART=0 desliga só as fotos.
 
-// Rotação diurna de ativos/timeframes (a mesma ordem de antes), repetida
-// nos 15 horários 08:00–22:00: 8 XAU/USD + 7 BTC/USD; 6× 15m, 6× 1h,
-// 3× 4h. À noite (23:00–07:00) só BTC/USD. Os sinais 4h do mesmo ativo
-// ficam espaçados, para não caírem na mesma vela (sinal duplicado).
+// Rotação diurna de ativos/timeframes nos 15 horários 08:00–22:00:
+// 8 XAU/USD + 7 BTC/USD; só 30m, 1h e 4h (sem 15m): 6× 30m, 5× 1h,
+// 4× 4h. À noite (23:00–07:00) só BTC/USD, também só 30m/1h/4h
+// (5× 30m, 3× 1h, 1× 4h). Os sinais 4h do mesmo ativo ficam
+// espaçados, para não caírem na mesma vela (duplicado). Tirar o 15m
+// não muda a quantidade: são os mesmos horários de hora a hora e o
+// mesmo limite de 15 publicados/dia, só muda o timeframe.
 import { renderTradeChartPng } from './trade-chart.js';
 
 const VIP_SLOT_PATTERN = [
-  { asset: 'XAUUSD', timeframe: '15m' },
-  { asset: 'BTCUSD', timeframe: '15m' },
-  { asset: 'XAUUSD', timeframe: '1h' },
-  { asset: 'BTCUSD', timeframe: '1h' },
-  { asset: 'XAUUSD', timeframe: '4h' },
-  { asset: 'BTCUSD', timeframe: '15m' },
-  { asset: 'XAUUSD', timeframe: '15m' },
-  { asset: 'BTCUSD', timeframe: '4h' },
-  { asset: 'XAUUSD', timeframe: '1h' },
-  { asset: 'BTCUSD', timeframe: '1h' },
+  { asset: 'XAUUSD', timeframe: '30m' }, // 08:00
+  { asset: 'BTCUSD', timeframe: '30m' }, // 09:00
+  { asset: 'XAUUSD', timeframe: '1h' },  // 10:00
+  { asset: 'BTCUSD', timeframe: '1h' },  // 11:00
+  { asset: 'XAUUSD', timeframe: '4h' },  // 12:00
+  { asset: 'BTCUSD', timeframe: '1h' },  // 13:00
+  { asset: 'XAUUSD', timeframe: '30m' }, // 14:00
+  { asset: 'BTCUSD', timeframe: '4h' },  // 15:00
+  { asset: 'XAUUSD', timeframe: '1h' },  // 16:00
+  { asset: 'BTCUSD', timeframe: '30m' }, // 17:00
+  { asset: 'XAUUSD', timeframe: '4h' },  // 18:00
+  { asset: 'BTCUSD', timeframe: '1h' },  // 19:00
+  { asset: 'XAUUSD', timeframe: '30m' }, // 20:00
+  { asset: 'BTCUSD', timeframe: '30m' }, // 21:00
+  { asset: 'XAUUSD', timeframe: '4h' },  // 22:00
 ];
 // Limite honesto da oferta: até 15 sinais VIP publicados por dia no
 // total (dia Europe/Lisbon), mesmo com tentativas de hora a hora 24h.
@@ -65,20 +73,19 @@ export const VIP_DAILY_LIMIT = 15;
 // do deploy) + 23:00–07:00 só BTC (índices 15–23). Publicar continua
 // limitado a VIP_DAILY_LIMIT/dia e ao filtro "momentos certos".
 const VIP_NIGHT_PATTERN = [
-  { asset: 'BTCUSD', timeframe: '15m' }, // 23:00
+  { asset: 'BTCUSD', timeframe: '30m' }, // 23:00
   { asset: 'BTCUSD', timeframe: '1h' },  // 00:00
-  { asset: 'BTCUSD', timeframe: '15m' }, // 01:00
-  { asset: 'BTCUSD', timeframe: '1h' },  // 02:00
-  { asset: 'BTCUSD', timeframe: '15m' }, // 03:00
+  { asset: 'BTCUSD', timeframe: '30m' }, // 01:00
+  { asset: 'BTCUSD', timeframe: '30m' }, // 02:00
+  { asset: 'BTCUSD', timeframe: '1h' },  // 03:00
   { asset: 'BTCUSD', timeframe: '4h' },  // 04:00
-  { asset: 'BTCUSD', timeframe: '15m' }, // 05:00
+  { asset: 'BTCUSD', timeframe: '30m' }, // 05:00
   { asset: 'BTCUSD', timeframe: '1h' },  // 06:00
-  { asset: 'BTCUSD', timeframe: '15m' }, // 07:00
+  { asset: 'BTCUSD', timeframe: '30m' }, // 07:00
 ];
 export const VIP_SLOTS = [
-  ...Array.from({ length: 15 }, (_, i) => ({
-    time: `${String(8 + i).padStart(2, '0')}:00`,
-    ...VIP_SLOT_PATTERN[i % VIP_SLOT_PATTERN.length],
+  ...VIP_SLOT_PATTERN.map((slot, i) => ({
+    time: `${String(8 + i).padStart(2, '0')}:00`, ...slot,
   })),
   ...VIP_NIGHT_PATTERN.map((slot, i) => ({
     time: `${String((23 + i) % 24).padStart(2, '0')}:00`, ...slot,

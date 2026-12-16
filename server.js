@@ -76,7 +76,7 @@ async function usedToday(u){const rows=await q('SELECT COUNT(*) n FROM unlocks W
 const cache=new Map();
 async function candles(asset,tf){
  const key=asset+tf;const hit=cache.get(key);if(hit&&Date.now()-hit.at<60000)return hit.data;
- const interval={'15m':'15m','1h':'1h','4h':'4h'}[tf];
+ const interval={'30m':'30m','1h':'1h','4h':'4h'}[tf];
  const symbols=asset==='BTCUSD'?['BTCUSDT']:['XAUUSDT','PAXGUSDT'];
  let lastErr;
  for(const sym of symbols){
@@ -90,7 +90,7 @@ async function candles(asset,tf){
   }
  }
  // Fallback: Kraken pública
- try{const pair=asset==='BTCUSD'?'XBTUSD':'PAXGUSD',mins={'15m':15,'1h':60,'4h':240}[tf];
+ try{const pair=asset==='BTCUSD'?'XBTUSD':'PAXGUSD',mins={'30m':30,'1h':60,'4h':240}[tf];
   const r=await fetch(`https://api.kraken.com/0/public/OHLC?pair=${pair}&interval=${mins}`,{signal:AbortSignal.timeout(8000)});
   const j=await r.json();const raw=Object.values(j.result||{}).find(Array.isArray);
   const data=(raw||[]).map(k=>({t:k[0]*1000,o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[6]}));
@@ -100,7 +100,7 @@ async function candles(asset,tf){
 }
 async function signals(){
  const out=[];
- for(const asset of['XAUUSD','BTCUSD'])for(const tf of['15m','1h','4h']){
+ for(const asset of['XAUUSD','BTCUSD'])for(const tf of['30m','1h','4h']){
   try{const{candles:cs,source}=await candles(asset,tf);out.push({...analyze(asset,tf,cs),source,candles:cs.slice(-80)})}
   catch(e){out.push({asset,timeframe:tf,unavailable:true,error:e.message})}
  }
@@ -123,11 +123,11 @@ async function vipCandles(asset,tf){
  const{candles:cs,source}=await candles(asset,tf);
  return{candles:cs.slice(-80),source};
 }
-// Preço real atual (último fecho 15m das mesmas fontes públicas) para os
+// Preço real atual (fecho da vela 30m atual, mesmas fontes públicas) para os
 // avisos TP1/TP2/TP3/SL das operações VIP. Fonte falhou = lança, e nenhum
 // aviso dispara com preço inventado.
 async function vipPrice(asset){
- const{candles:cs,source}=await candles(asset,'15m');
+ const{candles:cs,source}=await candles(asset,'30m');
  const price=cs.at(-1)?.c;
  if(!Number.isFinite(price)||price<=0)throw new Error('Preço indisponível neste momento');
  return{price,source};

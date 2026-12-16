@@ -1,6 +1,6 @@
 # 💎 BLACK DIAMOND — NOT EVERYONE GETS ACCESS
 
-Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), até 15 sinais/dia no total, só nos momentos certos (BTC 24h; ouro 08:00–22:00 em dias úteis).
+Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), até 15 sinais/dia no total, só nos momentos certos (BTC 24h; ouro 08:00–22:00 em dias úteis; timeframes 30m, 1h e 4h (sem 15m)).
 Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 
 ## Stack (e porquê)
@@ -99,7 +99,11 @@ privado) no Render, o `telegram-vip.js`:
   pelo mesmo motor/fontes reais do site, com Entry/SL/TP1-TP3/razões e
   aviso de risco, **só nos momentos certos** (filtro moderado: confiança
   ≥ 65, tendência EMA alinhada, MACD ou estrutura a favor e RSI sem
-  extremo). Os fracos óbvios ficam retidos sem reclamar o horário — tenta
+  extremo). A rotação de timeframes é só **30m, 1h e 4h** (sem 15m;
+  dia: 6× 30m, 5× 1h, 4× 4h; noite BTC: 5× 30m, 3× 1h, 1× 4h) sem
+  alterar a quantidade —
+  mesmos horários de hora a hora e mesmo limite de 15/dia. Os fracos
+  óbvios ficam retidos sem reclamar o horário — tenta
   outra vez dentro da janela e, se nunca ficar certo, esse horário fica
   sem sinal. Meio-termo: nem 15 fracos, nem quase zero; num dia normal
   espera-se algo como 5–10, mas depende do mercado e não é garantido.

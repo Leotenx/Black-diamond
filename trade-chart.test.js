@@ -21,7 +21,7 @@ function sampleCandles(n = 80, start = 3606, drift = -0.3) {
 }
 
 const sellTrade = {
-  asset: 'XAUUSD', timeframe: '15m', direction: 'SELL',
+  asset: 'XAUUSD', timeframe: '30m', direction: 'SELL',
   entry: 3606.45, stop_loss: 3616.28, tp1: 3596.62, tp2: 3586.79, tp3: 3576.96,
   created_at: new Date(Date.UTC(2026, 11, 16, 8, 0) + 55 * 900000).toISOString(),
 };

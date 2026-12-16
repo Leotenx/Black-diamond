@@ -49,8 +49,8 @@ function mockBotApi() {
   return { calls, fetchImpl };
 }
 
-const fakeSignal = (id = 'XAUUSD-15m-1-BUY') => ({
-  id, asset: 'XAUUSD', timeframe: '15m', direction: 'BUY',
+const fakeSignal = (id = 'XAUUSD-30m-1-BUY') => ({
+  id, asset: 'XAUUSD', timeframe: '30m', direction: 'BUY',
   entry: 2650.5, stopLoss: 2640.1, takeProfit1: 2660.9,
   takeProfit2: 2671.3, takeProfit3: 2681.7, riskReward: '1:1 / 1:2 / 1:3',
   confidenceScore: 80, score: 60,
@@ -98,8 +98,21 @@ test('horários VIP: BTC 24h de hora a hora, ouro 08:00–22:00 dias úteis, lim
   assert.equal(VIP_SLOTS.slice(0, 15).filter((s) => s.asset === 'XAUUSD').length, 8);
   assert.equal(VIP_SLOTS.slice(0, 15).filter((s) => s.asset === 'BTCUSD').length, 7);
   assert.deepEqual(VIP_SLOTS.slice(0, 3).map((s) => `${s.asset} ${s.timeframe}`),
-    ['XAUUSD 15m', 'BTCUSD 15m', 'XAUUSD 1h']);
+    ['XAUUSD 30m', 'BTCUSD 30m', 'XAUUSD 1h']);
   assert.deepEqual(VIP_SLOTS[14], { time: '22:00', asset: 'XAUUSD', timeframe: '4h' });
+  // Sem 15m: rotação só 30m/1h/4h, mesmos horários e limite de 15/dia.
+  // Dia 6× 30m + 5× 1h + 4× 4h; noite BTC 5× 30m + 3× 1h + 1× 4h.
+  const countTf = (slots, tf) => slots.filter((s) => s.timeframe === tf).length;
+  assert.equal(countTf(VIP_SLOTS, '15m'), 0);
+  assert.ok(VIP_SLOTS.every((s) => ['30m', '1h', '4h'].includes(s.timeframe)));
+  assert.equal(countTf(VIP_SLOTS.slice(0, 15), '30m'), 6);
+  assert.equal(countTf(VIP_SLOTS.slice(0, 15), '1h'), 5);
+  assert.equal(countTf(VIP_SLOTS.slice(0, 15), '4h'), 4);
+  assert.equal(countTf(VIP_SLOTS.slice(15), '30m'), 5);
+  assert.equal(countTf(VIP_SLOTS.slice(15), '1h'), 3);
+  assert.equal(countTf(VIP_SLOTS.slice(15), '4h'), 1);
+  assert.ok(VIP_SLOTS.some((s) => s.asset === 'XAUUSD' && s.timeframe === '30m'));
+  assert.ok(VIP_SLOTS.some((s) => s.asset === 'BTCUSD' && s.timeframe === '30m'));
   assert.equal(SLOT_WINDOW_MINUTES, 55);
   assert.ok(SLOT_WINDOW_MINUTES < 60);
   // 16 dez 2026 = quarta, inverno em Lisboa (UTC+0).
@@ -195,7 +208,7 @@ test('fonte indisponível não publica sinal inventado; recupera na mesma janela
 });
 
 test('momento certo: sinal fraco (confiança 53) fica retido sem reclamar o horário; bom no mesmo horário publica', async () => {
-  const weak = { ...fakeSignal('XAUUSD-15m-9-SELL'), direction: 'SELL',
+  const weak = { ...fakeSignal('XAUUSD-30m-9-SELL'), direction: 'SELL',
     confidenceScore: 53, score: -6,
     indicators: { ema9: 2660, ema21: 2655, ema50: 2640, rsi: 51.4, macdHist: 0.3,
                   structure: 'Mista / transição (possível CHOCH a vigiar)' },
@@ -208,7 +221,7 @@ test('momento certo: sinal fraco (confiança 53) fica retido sem reclamar o hor�
   assert.equal(held.skipped, 'not-right-moment');
   assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0);
   // Horário não reclamado: quando fica certo, ainda dentro da janela, publica.
-  signal = fakeSignal('XAUUSD-15m-10-BUY');
+  signal = fakeSignal('XAUUSD-30m-10-BUY');
   const posted = await vip.publishDue(new Date('2026-12-16T08:20:00Z'));
   assert.equal(posted.posted, true);
   const sends = bot.calls.filter((c) => c.method === 'sendMessage');
@@ -436,7 +449,7 @@ test('SL fecha a operação (long e short) com aviso e espera de novo sinal', as
   assert.equal((await vip.monitorTrades(WED)).alerts, 0);
 
   // Short: TP é para baixo, SL para cima.
-  const short = { ...fakeSignal('BTCUSD-15m-1-SELL'), asset: 'BTCUSD', direction: 'SELL',
+  const short = { ...fakeSignal('BTCUSD-30m-1-SELL'), asset: 'BTCUSD', direction: 'SELL',
     entry: 90000, stopLoss: 91000, takeProfit1: 89000, takeProfit2: 88000, takeProfit3: 87000,
     score: -60,
     indicators: { ema9: 90100, ema21: 90500, ema50: 91000, rsi: 42, macdHist: -25,
@@ -489,14 +502,14 @@ test('sem canal/token a monitorização fica desligada sem chamar a API', async 
 
 test('formatTpAlert referencia a operação e não promete lucro', () => {
   const text = formatTpAlert(
-    { asset: 'XAUUSD', timeframe: '15m', direction: 'BUY', entry: 2650.5, tp1: 2660.9 }, 1, 2661);
+    { asset: 'XAUUSD', timeframe: '30m', direction: 'BUY', entry: 2650.5, tp1: 2660.9 }, 1, 2661);
   assert.match(text, /TP1 atingido/);
   assert.match(text, /Entry 2650\.50/);
   assert.ok(!/lucro garantido|garantia de lucro/i.test(text));
 });
 
 test('BTC ao sábado dispara TP (24/7)', async () => {
-  const btc = { ...fakeSignal('BTCUSD-15m-2-BUY'), asset: 'BTCUSD', direction: 'BUY',
+  const btc = { ...fakeSignal('BTCUSD-30m-2-BUY'), asset: 'BTCUSD', direction: 'BUY',
     entry: 90000, stopLoss: 89000, takeProfit1: 91000, takeProfit2: 92000, takeProfit3: 93000 };
   const pr = { price: 90000 };
   const { vip, bot } = makeVipWithPrice(pr, { getSignal: async () => btc });
@@ -612,7 +625,7 @@ test('BTC publica à noite (24h) e o limite de 15/dia no total é respeitado', a
   // Madrugada: slot BTC publica, numerado dentro do limite do dia.
   const dawn = await vip.publishDue(new Date('2026-12-17T02:05:00Z'));
   assert.equal(dawn.posted, true);
-  assert.equal(asked.at(-1), 'BTCUSD 1h');
+  assert.equal(asked.at(-1), 'BTCUSD 30m'); // 02:00, rotação com 30m
   assert.match(sends(bot).at(-1).payload.text, /sinal 1\/15/);
   assert.match(sends(bot).at(-1).payload.text, /BTC\/USD/);
 

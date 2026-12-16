@@ -193,7 +193,7 @@ const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Numbe
 export function normalizeTrade(input = {}) {
   const t = {
     asset: input.asset || 'XAUUSD',
-    timeframe: input.timeframe || '15m',
+    timeframe: input.timeframe || '30m',
     direction: input.direction === 'SELL' ? 'SELL' : 'BUY',
     entry: num(input.entry),
     stopLoss: num(input.stopLoss ?? input.stop_loss),
