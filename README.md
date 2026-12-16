@@ -1,6 +1,6 @@
 # 💎 BLACK DIAMOND — NOT EVERYONE GETS ACCESS
 
-Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), 15 sinais/dia.
+Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), até 15 sinais/dia, só nos momentos certos.
 Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 
 ## Stack (e porquê)
@@ -83,7 +83,7 @@ também passa a “Leo” como palavra inteira, preservando a capitalização
 ## Como funciona o VIP
 1. A pessoa regista-se, clica “Pedir ativação VIP” e envia 160 € na Revolut para **@leomonde**.
 2. Fala contigo em @leotenx. Confirmas o pagamento.
-3. No painel Admin, clicas **Ativar VIP** — só então abre a área VIP (15 sinais/dia, vitalício, no site e no canal Telegram).
+3. No painel Admin, clicas **Ativar VIP** — só então abre a área VIP (até 15 sinais/dia só nos momentos certos, vitalício, no site e no canal Telegram).
 
 ## Canal VIP privado no Telegram (opcional)
 Com `TELEGRAM_BOT_TOKEN` + `TELEGRAM_VIP_CHANNEL_ID` (ID `-100...` do canal
@@ -91,19 +91,24 @@ privado) no Render, o `telegram-vip.js`:
 - gera um **convite único** (`createChatInviteLink`, `member_limit=1`, 7 dias)
   quando o admin aceita um VIP — mostrado no painel Admin e no dashboard do
   cliente; sem aceitação, nenhum link. Despromover revoga o convite por usar.
-- publica **15 sinais VIP/dia** no canal privado (de hora a hora,
+- publica **até 15 sinais VIP/dia** no canal privado (de hora a hora,
   08:00–22:00 Europe/Lisbon, janela de retry de 55 min por horário), gerados
   pelo mesmo motor/fontes reais do site, com Entry/SL/TP1-TP3/razões e
-  aviso de risco, **sem filtro de força/confiança** — publica em cada
-  horário e o confidence score real do motor vai na mensagem (nunca
-  alterado). Fonte indisponível = não publica
+  aviso de risco, **só nos momentos certos** (filtro moderado: confiança
+  ≥ 65, tendência EMA alinhada, MACD ou estrutura a favor e RSI sem
+  extremo). Os fracos óbvios ficam retidos sem reclamar o horário — tenta
+  outra vez dentro da janela e, se nunca ficar certo, esse horário fica
+  sem sinal. Meio-termo: nem 15 fracos, nem quase zero; num dia normal
+  espera-se algo como 5–10, mas depende do mercado e não é garantido.
+  O confidence score real do motor vai na mensagem (nunca alterado).
+  Fonte indisponível = não publica
   (nunca inventa). Deduplicação persistente (`telegram_vip_posts`) e convites
   em `vip_invites`, na mesma BD Neon/SQLite.
 - **avisos TP1/TP2/TP3/SL**: cada operação publicada fica guardada
   (`telegram_vip_trades`, com o `message_id`) e o preço real é vigiado a cada
   60s (`TELEGRAM_VIP_MONITOR_SECONDS`, mesmas fontes do site). Ao tocar cada
   TP avisa uma única vez, em reply à operação; TP3/SL fecham com
-  "⏳ À espera de novo sinal". Estado persistente (reinícios não duplicam),
+  "⏳ À espera do próximo momento certo". Estado persistente (reinícios não duplicam),
   fonte indisponível não dispara, ouro fechado ao fim de semana não dispara
   (BTC 24/7). Sem promessas de lucro; aviso de risco na abertura.
 - **foto do gráfico real** (`trade-chart.js`, PNG desenhado no servidor sem

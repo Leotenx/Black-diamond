@@ -2,14 +2,16 @@
 
 O que fica a funcionar:
 - **Canal público** Tenxinvestpublic continua só com FREE (o bot copiador, como já está).
-- **Canal privado BLACK DIAMOND VIP** recebe automaticamente **15 sinais VIP por dia**
-  (XAU/USD e BTC/USD, com Entry, Stop Loss, TP1/TP2/TP3 e razões técnicas),
-  de hora a hora das 08:00 às 22:00, sem filtro de força — abre trades
-  normal em cada horário, como antes.
+- **Canal privado BLACK DIAMOND VIP** recebe automaticamente **até 15 sinais
+  VIP por dia** (XAU/USD e BTC/USD, com Entry, Stop Loss, TP1/TP2/TP3 e
+  razões técnicas), de hora a hora das 08:00 às 22:00, **só nos momentos
+  certos, sem abrir muitas**: confiança ≥ 65, tendência EMA alinhada, MACD
+  ou estrutura a favor e RSI sem extremo. Horário sem momento certo fica
+  sem sinal — num dia normal espera-se algo como 5–10, depende do mercado.
 - Cada operação VIP é acompanhada do início ao fim: quando o preço toca no
   **TP1, TP2 ou TP3**, o bot avisa no canal privado (**✅ TP1 atingido**, etc.,
   em resposta à mensagem da operação); se bater no **SL**, avisa também
-  (**🛑 SL atingido**). No fim (TP3 ou SL) manda **⏳ À espera de novo sinal**.
+  (**🛑 SL atingido**). No fim (TP3 ou SL) manda **⏳ À espera do próximo momento certo**.
   Cada aviso sai uma única vez, mesmo que o site reinicie.
 - **Foto do gráfico real de cada operação:** logo na abertura e depois do
   fecho (TP3 ou SL), o bot manda no canal privado uma imagem do gráfico ao
@@ -79,17 +81,18 @@ entra no canal VIP e olha para o endereço da página — o número que começa 
    o preço lá chegar:
    **08:00 · 09:00 · 10:00 · 11:00 · 12:00 · 13:00 · 14:00 · 15:00 · 16:00 · 17:00 · 18:00 · 19:00 · 20:00 · 21:00 · 22:00**
    Abre o site perto de um desses horários para o Render estar acordado e vê
-   o sinal aparecer no canal VIP. Publica em cada horário, sem filtro de
-   força; só não sai se a fonte de mercado falhar ou o serviço estiver a
-   dormir para lá da janela desse horário.
+   o sinal aparecer no canal VIP. Só publica nos momentos certos: se nesse
+   horário o mercado estiver fraco/misto, não sai nada nessa hora (é de
+   propósito, sem abrir muitas). Também não sai se a fonte de mercado
+   falhar ou o serviço estiver a dormir para lá da janela desse horário.
 
 ## Como fica o dia a dia
 1. Cliente regista-se no site, pede VIP e paga 160 € na Revolut (@leomonde).
 2. Confirmas o pagamento e falas com ele em @leotenx.
 3. Painel Admin → **✅ Aceitar / Ativar VIP** → aparece o convite único → envias-lhe
    o link (ele também o vê no dashboard do site).
-4. Ele entra no canal VIP privado e passa a receber 15 sinais/dia lá
-   e 15 sinais/dia no site.
+4. Ele entra no canal VIP privado e passa a receber até 15 sinais/dia lá
+   (só nos momentos certos) e até 15 sinais/dia no site.
 
 Se despromoveres alguém de VIP no painel, o convite ainda não usado é anulado.
 Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
@@ -99,12 +102,13 @@ Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
 - No Render grátis o serviço **adormece após ~15 min sem visitas**. Se estiver
   a dormir à hora de um sinal, esse sinal pode atrasar (publica quando o site
   acordar, ainda dentro da janela de 55 min) ou falhar esse horário — nunca
-  duplica e nunca publica sinais inventados. Com visitas ao site durante o dia,
-  saem os 15 sinais nos horários.
-- **Sem filtro de força:** publica em cada horário, mesmo com confiança
-  baixa ou indicadores mistos — saem mais sinais, mas também mais fracos,
-  e SL pode acontecer em sequência. Gestão de risco sempre; nada garante
-  acertos.
+  duplica e nunca publica sinais inventados.
+- **Só nos momentos certos (filtro moderado):** confiança ≥ 65, tendência
+  EMA alinhada, MACD ou estrutura a favor e RSI sem extremo. Retém os
+  fracos óbvios sem ficar horas sem sair como no filtro forte completo,
+  mas a quantidade depende do mercado: dia bom pode aproximar-se dos 15,
+  dia fraco pode dar poucos. Nada garante acertos; SL continua possível.
+  Gestão de risco sempre.
 - Se a fonte de preços (Binance/Kraken pública) falhar num horário, esse sinal
   não é publicado com preços inventados; tenta outra vez dentro da janela.
 - O convite único vale 7 dias e só para 1 pessoa. Se expirar ou se gastar,

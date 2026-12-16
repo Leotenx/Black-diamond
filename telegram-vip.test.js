@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import {
   createTelegramVip, parseVipChannelId, vipSlotFor, formatVipSignal, VIP_SLOTS,
-  SLOT_WINDOW_MINUTES,
+  SLOT_WINDOW_MINUTES, assessVipMoment, VIP_MIN_CONFIDENCE,
 } from './telegram-vip.js';
 
 const CHANNEL_ID = '-1001234567890';
@@ -181,35 +181,63 @@ test('fonte indisponível não publica sinal inventado; recupera na mesma janela
   assert.equal(r2.posted, true);
 });
 
-test('sem filtro forte: sinal fraco (confiança 53, sem confluência) publica normal no horário', async () => {
+test('momento certo: sinal fraco (confiança 53) fica retido sem reclamar o horário; bom no mesmo horário publica', async () => {
   const weak = { ...fakeSignal('XAUUSD-15m-9-SELL'), direction: 'SELL',
     confidenceScore: 53, score: -6,
     indicators: { ema9: 2660, ema21: 2655, ema50: 2640, rsi: 51.4, macdHist: 0.3,
                   structure: 'Mista / transição (possível CHOCH a vigiar)' },
     reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'MACD acima da linha de sinal',
               'RSI 51.4'] };
-  const { vip, bot } = makeVip({ getSignal: async () => weak });
-  const posted = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
+  assert.equal(assessVipMoment(weak).ok, false);
+  let signal = weak;
+  const { vip, bot } = makeVip({ getSignal: async () => signal });
+  const held = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
+  assert.equal(held.skipped, 'not-right-moment');
+  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0);
+  // Horário não reclamado: quando fica certo, ainda dentro da janela, publica.
+  signal = fakeSignal('XAUUSD-15m-10-BUY');
+  const posted = await vip.publishDue(new Date('2026-12-16T08:20:00Z'));
   assert.equal(posted.posted, true);
   const sends = bot.calls.filter((c) => c.method === 'sendMessage');
   assert.equal(sends.length, 1);
-  assert.match(sends[0].payload.text, /Confidence score técnico: <b>53\/100<\/b>/);
-  assert.ok(!/Sinal forte|só quando está forte/i.test(sends[0].payload.text));
+  assert.match(sends[0].payload.text, /Momento certo/);
 });
 
-test('sem filtro forte: confiança baixa ou em falta também publica; fecho volta a "à espera de novo sinal"', async () => {
-  let signal = { ...fakeSignal(), confidenceScore: 20, score: 5,
-    indicators: { ema9: 2630, ema21: 2645, ema50: 2655, rsi: 78, macdHist: -0.5,
-                  structure: 'Mista / transição (possível CHOCH a vigiar)' },
-    reasons: [] };
-  const { vip, bot } = makeVip({ getSignal: async () => signal });
+test('momento certo (moderado): confiança 65 + tendência + MACD passa mesmo com estrutura mista', async () => {
+  assert.equal(VIP_MIN_CONFIDENCE, 65);
+  const moderate = { ...fakeSignal('SIG-MODERADO'), confidenceScore: 65, score: 30,
+    indicators: { ema9: 2649, ema21: 2645, ema50: 2640, rsi: 55, macdHist: 0.4,
+                  structure: 'Mista / transição (possível CHOCH a vigiar)' } };
+  assert.deepEqual(assessVipMoment(moderate), { ok: true, reasons: [] });
+  // Estrutura a favor chega mesmo com MACD contra.
+  const byStructure = { ...moderate, id: 'SIG-ESTRUTURA',
+    indicators: { ...moderate.indicators, macdHist: -0.2, structure: 'Bullish HH/HL' } };
+  assert.equal(assessVipMoment(byStructure).ok, true);
+  const { vip } = makeVip({ getSignal: async () => moderate });
   assert.equal((await vip.publishDue(new Date('2026-12-16T08:05:00Z'))).posted, true);
+});
 
-  signal = { ...fakeSignal('SIG-SEM-SCORE') };
-  delete signal.confidenceScore;
-  const m2 = makeVip({ getSignal: async () => signal });
-  assert.equal((await m2.vip.publishDue(new Date('2026-12-16T08:05:00Z'))).posted, true);
-  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 1);
+test('momento certo: confiança alta não chega sem tendência, com RSI extremo ou sem confiança', async () => {
+  const noTrend = { ...fakeSignal('SIG-SEM-TENDENCIA'), confidenceScore: 90, score: 80,
+    indicators: { ema9: 2630, ema21: 2645, ema50: 2655, rsi: 58, macdHist: 1.2,
+                  structure: 'Bullish HH/HL' } };
+  assert.equal(assessVipMoment(noTrend).ok, false);
+  const rsiExtreme = { ...fakeSignal('SIG-RSI-EXTREMO'),
+    indicators: { ema9: 2649, ema21: 2645, ema50: 2640, rsi: 82, macdHist: 1.2,
+                  structure: 'Bullish HH/HL' } };
+  assert.equal(assessVipMoment(rsiExtreme).ok, false);
+  const noConf = { ...fakeSignal('SIG-SEM-CONFIANCA') };
+  delete noConf.confidenceScore;
+  assert.equal(assessVipMoment(noConf).ok, false);
+  for (const signal of [noTrend, rsiExtreme, noConf]) {
+    const { vip, bot } = makeVip({ getSignal: async () => signal });
+    assert.equal((await vip.publishDue(new Date('2026-12-16T08:05:00Z'))).skipped,
+      'not-right-moment');
+    assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0);
+  }
+  // Fallback pelas razões técnicas (sem indicadores numéricos).
+  const fromReasons = { ...fakeSignal('SIG-RAZOES'), indicators: {} };
+  assert.equal(assessVipMoment(fromReasons).ok, true);
 });
 
 test('mesmo sinal não se repete no mesmo dia em horários diferentes', async () => {
@@ -366,7 +394,7 @@ test('publicar guarda a operação; TP1→TP2→TP3 avisos únicos com reply e f
   const texts = sends(bot).slice(-3).map((c) => c.payload.text);
   assert.match(texts[0], /TP2 atingido/);
   assert.match(texts[1], /TP3 atingido/);
-  assert.match(texts[2], /⏳ À espera de novo sinal\. O próximo sinal VIP sai no horário seguinte\./);
+  assert.match(texts[2], /⏳ À espera do próximo momento certo\. O próximo sinal VIP sai quando estiver certo\./);
   assert.ok(!/sinal forte|qualidade acima/i.test(texts[2]));
   assert.equal((await q("SELECT status FROM telegram_vip_trades"))[0].status, 'CLOSED');
 
@@ -390,7 +418,7 @@ test('SL fecha a operação (long e short) com aviso e espera de novo sinal', as
   assert.equal((await vip.monitorTrades(WED)).alerts, 2);
   const texts = sends(bot).slice(-2).map((c) => c.payload.text);
   assert.match(texts[0], /SL atingido/);
-  assert.match(texts[1], /À espera de novo sinal/);
+  assert.match(texts[1], /À espera do próximo momento certo/);
   assert.equal((await q("SELECT status,sl_hit FROM telegram_vip_trades"))[0].status, 'CLOSED');
   assert.equal((await vip.monitorTrades(WED)).alerts, 0);
 
