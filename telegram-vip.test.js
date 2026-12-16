@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import {
   createTelegramVip, parseVipChannelId, vipSlotFor, formatVipSignal, VIP_SLOTS,
-  SLOT_WINDOW_MINUTES, VIP_MIN_CONFIDENCE, assessVipStrength,
+  SLOT_WINDOW_MINUTES,
 } from './telegram-vip.js';
 
 const CHANNEL_ID = '-1001234567890';
@@ -181,104 +181,35 @@ test('fonte indisponível não publica sinal inventado; recupera na mesma janela
   assert.equal(r2.posted, true);
 });
 
-test('sinal fraco (confiança abaixo de 75) fica retido: não publica nem reclama o horário; ao subir publica no mesmo slot', async () => {
-  assert.equal(VIP_MIN_CONFIDENCE, 75);
-  let score = 74;
-  const q = memoryQ();
-  const logs = [];
-  const { vip, bot } = makeVip({
-    q,
-    logger: { log: (...a) => logs.push(a.join(' ')), error() {} },
-    getSignal: async () => ({ ...fakeSignal(), confidenceScore: score }),
-  });
-  const held = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
-  assert.equal(held.skipped, 'not-strong');
-  assert.equal(held.confidenceScore, 74);
-  assert.equal(held.minConfidence, 75);
-  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0);
-  // Horário não reclamado: nada gravado para este slot.
-  assert.equal((await q('SELECT * FROM telegram_vip_posts')).length, 0);
-  assert.match(logs.join('\n'), /retido \(não está forte\).*confiança 74 abaixo de 75/);
-  assert.match(logs.join('\n'), /volto a tentar dentro da janela do slot/);
-
-  // A confiança sobe ainda dentro da janela: publica no mesmo horário.
-  score = 80;
-  const posted = await vip.publishDue(new Date('2026-12-16T08:20:00Z'));
-  assert.equal(posted.posted, true);
-  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 1);
-});
-
-test('score em falta/inválido fica retido; exatamente 75 publica', async () => {
-  let signal = fakeSignal();
-  delete signal.confidenceScore;
-  const q = memoryQ();
-  const { vip, bot } = makeVip({ q, getSignal: async () => signal });
-  const held = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
-  assert.equal(held.skipped, 'not-strong');
-  assert.equal(held.confidenceScore, null);
-  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0);
-  assert.equal((await q('SELECT * FROM telegram_vip_posts')).length, 0);
-
-  // Exatamente no mínimo já sai (mesmo slot, ainda na janela).
-  signal = { ...fakeSignal(), confidenceScore: 75 };
-  const posted = await vip.publishDue(new Date('2026-12-16T08:20:00Z'));
+test('sem filtro forte: sinal fraco (confiança 53, sem confluência) publica normal no horário', async () => {
+  const weak = { ...fakeSignal('XAUUSD-15m-9-SELL'), direction: 'SELL',
+    confidenceScore: 53, score: -6,
+    indicators: { ema9: 2660, ema21: 2655, ema50: 2640, rsi: 51.4, macdHist: 0.3,
+                  structure: 'Mista / transição (possível CHOCH a vigiar)' },
+    reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'MACD acima da linha de sinal',
+              'RSI 51.4'] };
+  const { vip, bot } = makeVip({ getSignal: async () => weak });
+  const posted = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
   assert.equal(posted.posted, true);
   const sends = bot.calls.filter((c) => c.method === 'sendMessage');
   assert.equal(sends.length, 1);
-  assert.match(sends[0].payload.text, /Confidence score técnico: <b>75\/100<\/b>/);
+  assert.match(sends[0].payload.text, /Confidence score técnico: <b>53\/100<\/b>/);
+  assert.ok(!/Sinal forte|só quando está forte/i.test(sends[0].payload.text));
 });
 
-test('confiança alta não chega: sem confluência (EMA/MACD/RSI/estrutura) fica retido', async () => {
-  const variants = [
-    ['EMA desalinhadas', { indicators: { ...fakeSignal().indicators, ema9: 2630 } }],
-    ['preço do lado errado da EMA 50', { entry: 2635 }],
-    ['MACD contra', { indicators: { ...fakeSignal().indicators, macdHist: -0.5 } }],
-    ['RSI em extremo (sobrecompra)', { indicators: { ...fakeSignal().indicators, rsi: 78 } }],
-    ['RSI contra a direção', { indicators: { ...fakeSignal().indicators, rsi: 38 } }],
-    ['estrutura mista/contra', { indicators: { ...fakeSignal().indicators, structure: 'Mista / transição (possível CHOCH a vigiar)' },
-                                 reasons: ['EMA 9 > 21 > 50 (tendência de alta)'] }],
-    ['score bruto fraco apesar da confiança', { score: 20 }],
-  ];
-  for (const [name, patch] of variants) {
-    const signal = { ...fakeSignal(), confidenceScore: 90, ...patch };
-    const verdict = assessVipStrength(signal);
-    assert.equal(verdict.strong, false, name);
-    assert.ok(verdict.failures.length >= 1, name);
-    const q = memoryQ();
-    const { vip, bot } = makeVip({ q, getSignal: async () => signal });
-    const held = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
-    assert.equal(held.skipped, 'not-strong', name);
-    assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0, name);
-    assert.equal((await q('SELECT * FROM telegram_vip_posts')).length, 0, name);
-  }
-});
-
-test('sinal forte SELL (confluência bearish completa) publica; fraco no slot, forte depois publica', async () => {
-  let signal = { ...fakeSignal('XAUUSD-15m-9-SELL'), direction: 'SELL', confidenceScore: 53, score: -6 };
+test('sem filtro forte: confiança baixa ou em falta também publica; fecho volta a "à espera de novo sinal"', async () => {
+  let signal = { ...fakeSignal(), confidenceScore: 20, score: 5,
+    indicators: { ema9: 2630, ema21: 2645, ema50: 2655, rsi: 78, macdHist: -0.5,
+                  structure: 'Mista / transição (possível CHOCH a vigiar)' },
+    reasons: [] };
   const { vip, bot } = makeVip({ getSignal: async () => signal });
-  const held = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
-  assert.equal(held.skipped, 'not-strong');
-  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0);
-  signal = { ...signal, confidenceScore: 82, score: -64, entry: 3606.45,
-    stopLoss: 3616.28, takeProfit1: 3596.62, takeProfit2: 3586.79, takeProfit3: 3576.96,
-    indicators: { ema9: 3610, ema21: 3615, ema50: 3625, rsi: 41, macdHist: -0.8,
-                  structure: 'Bearish LH/LL' },
-    reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'Preço abaixo da EMA 50',
-              'MACD abaixo da linha de sinal', 'Estrutura bearish: máximos e mínimos descendentes (LH/LL)'] };
-  assert.equal(assessVipStrength(signal).strong, true);
-  const posted = await vip.publishDue(new Date('2026-12-16T08:30:00Z'));
-  assert.equal(posted.posted, true);
-  const sends = bot.calls.filter((c) => c.method === 'sendMessage');
-  assert.equal(sends.length, 1);
-  assert.match(sends[0].payload.text, /Sinal forte/);
-});
+  assert.equal((await vip.publishDue(new Date('2026-12-16T08:05:00Z'))).posted, true);
 
-test('assessVipStrength aceita razões técnicas quando faltam indicadores numéricos', () => {
-  const signal = { ...fakeSignal() };
-  delete signal.indicators;
-  assert.equal(assessVipStrength(signal).strong, true);
-  const weak = { ...signal, reasons: ['RSI 58.2 em força compradora'] };
-  assert.equal(assessVipStrength(weak).strong, false);
+  signal = { ...fakeSignal('SIG-SEM-SCORE') };
+  delete signal.confidenceScore;
+  const m2 = makeVip({ getSignal: async () => signal });
+  assert.equal((await m2.vip.publishDue(new Date('2026-12-16T08:05:00Z'))).posted, true);
+  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 1);
 });
 
 test('mesmo sinal não se repete no mesmo dia em horários diferentes', async () => {
@@ -435,7 +366,8 @@ test('publicar guarda a operação; TP1→TP2→TP3 avisos únicos com reply e f
   const texts = sends(bot).slice(-3).map((c) => c.payload.text);
   assert.match(texts[0], /TP2 atingido/);
   assert.match(texts[1], /TP3 atingido/);
-  assert.match(texts[2], /À espera de novo sinal/);
+  assert.match(texts[2], /⏳ À espera de novo sinal\. O próximo sinal VIP sai no horário seguinte\./);
+  assert.ok(!/sinal forte|qualidade acima/i.test(texts[2]));
   assert.equal((await q("SELECT status FROM telegram_vip_trades"))[0].status, 'CLOSED');
 
   // Reinício (nova instância, mesma BD): nada duplica.
