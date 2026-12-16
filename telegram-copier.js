@@ -117,18 +117,36 @@ export function htmlToTelegramHtml(html, source = DEFAULT_SOURCE) {
 const LINK_RE =
   /(?:\bhttps?:\/\/|\btg:\/\/|\bwww\.|\b(?:t\.me|telegram\.me)\/)[^\s<>"']+|(?<![\w@.-])(?:[a-z0-9-]+\.)+(?:com|net|org|io|me|pt|eu|co|app|site|online|xyz|info|biz|tv|gg|link)(?:\/[^\s<>"']*)?/gi;
 
+// O nome "João" no texto/legenda passa a "Leo", só como palavra inteira
+// (Joãozinho, por exemplo, fica como está) e preservando a capitalização
+// razoável: João -> Leo, joão -> leo, JOÃO -> LEO. Só mexe no texto,
+// nunca dentro de tags/atributos HTML.
+function replaceJoaoWithLeo(html) {
+  return String(html ?? '').split(/(<[^>]+>)/g).map((part) => {
+    if (!part || part.startsWith('<')) return part;
+    return part.normalize('NFC').replace(
+      /(?<![\p{L}\p{N}_])João(?![\p{L}\p{N}_])/giu,
+      (match) => {
+        if (match === match.toLocaleUpperCase('pt-PT')) return 'LEO';
+        return match[0] === match[0].toLocaleUpperCase('pt-PT') ? 'Leo' : 'leo';
+      });
+  }).join('');
+}
+
 // Remove TODOS os links, referências ao canal de origem e linhas
 // "Forwarded from ...": nas mensagens copiadas fica só foto e texto.
-// Menções a @joaoten passam a @leotenx (o contacto do dono), em qualquer
-// combinação de maiúsculas/minúsculas e só como palavra inteira —
-// @joaotenx, por exemplo, fica como está. A menção @leotenx pode ficar,
-// mas links t.me/leotenx (ou t.me/joaoten) são URLs e saem como os outros.
-// Texto descritivo dentro de um <a> (ex.: "Clica aqui") fica, sem o link;
-// se o texto do <a> for o próprio URL, sai com ele.
+// Menções a @joaoten passam a @leotenx (o contacto do dono) e o nome
+// "João" passa a "Leo", em qualquer combinação de maiúsculas/minúsculas
+// e só como palavra inteira — @joaotenx, por exemplo, fica como está.
+// A menção @leotenx pode ficar, mas links t.me/leotenx (ou t.me/joaoten)
+// são URLs e saem como os outros. Texto descritivo dentro de um <a>
+// (ex.: "Clica aqui") fica, sem o link; se o texto do <a> for o próprio
+// URL, sai com ele.
 export function cleanTelegramHtml(html, source = DEFAULT_SOURCE) {
   const esc = escapeRegExp(source);
   let out = String(html ?? '');
   out = out.replace(/@joaoten\b/gi, '@leotenx');
+  out = replaceJoaoWithLeo(out);
   out = out.replace(
     /(^|\n)[ \t]*(Forwarded from|Reencaminhado de|Encaminhado de|Переслано от)[^\n]*/gi, '$1');
   // âncoras: cai a tag (e o href), fica o texto de dentro
@@ -378,15 +396,21 @@ export function createTelegramCopier(options = {}) {
     return r.text();
   }
 
+  // payload: objeto JSON, ou função que devolve { body, headers } (upload
+  // multipart — construído de novo em cada tentativa, ex.: após um 429).
   async function botCall(method, payload) {
     for (let attempt = 0; ; attempt++) {
       let r, j;
       try {
+        const req = typeof payload === 'function'
+          ? payload()
+          : { headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload) };
         r = await fetchImpl(`${apiBase}/bot${token}/${method}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(30000),
+          headers: req.headers,
+          body: req.body,
+          signal: AbortSignal.timeout(120000),
         });
         j = await r.json().catch(() => ({}));
       } catch (e) {
@@ -443,17 +467,100 @@ export function createTelegramCopier(options = {}) {
       { chat_id: target, text: rest, disable_web_page_preview: true });
   }
 
-  // sendPhoto/sendVideo/sendDocument/sendAudio/sendVoice com legenda.
-  // Se o Telegram não conseguir buscar o ficheiro pelo URL, NUNCA se publica
-  // o link do ficheiro (foto é foto, não link): com legenda, envia só o
-  // texto; sem legenda, o post é saltado e fica registado no log.
-  async function sendSingleMedia(item, captionHtml) {
-    const method = { photo: 'sendPhoto', video: 'sendVideo', document: 'sendDocument',
-                     audio: 'sendAudio', voice: 'sendVoice' }[item.type];
-    const field = { photo: 'photo', video: 'video', document: 'document',
-                    audio: 'audio', voice: 'voice' }[item.type];
-    const payload = { chat_id: target, [field]: item.url };
-    const plain = { chat_id: target, [field]: item.url };
+  // A Bot API recusa buscar pelo URL as fotos do CDN do próprio Telegram
+  // (cdn*.telesco.pe: "failed to get HTTP URL content") — era por isso que
+  // os posts com foto chegavam só com texto. Correção: descarregar o
+  // ficheiro aqui e enviá-lo por upload multipart. Só se o download falhar
+  // é que se tenta o URL; e NUNCA se publica o link do ficheiro (foto é
+  // foto, não link): em último caso, com legenda envia só o texto e sem
+  // legenda o post é saltado, registado no log.
+  const MAX_UPLOAD_BYTES = 45 * 1024 * 1024; // limite Bot API: 50 MB
+  const MAX_PHOTO_BYTES = 10 * 1024 * 1024;  // limite sendPhoto: 10 MB
+
+  async function downloadMedia(item) {
+    let r;
+    try {
+      r = await fetchImpl(item.url, {
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(60000),
+      });
+    } catch (e) {
+      throw new Error(`sem rede a descarregar ${item.type} (${sanitize(e.message)})`);
+    }
+    if (!r.ok) throw new Error(`download de ${item.type} respondeu HTTP ${r.status}`);
+    const declared = Number(r.headers?.get?.('content-length')) || 0;
+    if (declared > MAX_UPLOAD_BYTES) {
+      throw new Error(`${item.type} demasiado grande para upload (${declared} bytes)`);
+    }
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (!buf.length) throw new Error(`download de ${item.type} veio vazio`);
+    if (buf.length > MAX_UPLOAD_BYTES) {
+      throw new Error(`${item.type} demasiado grande para upload (${buf.length} bytes)`);
+    }
+    const contentType = (r.headers?.get?.('content-type') || '').split(';')[0].trim() ||
+      (item.type === 'photo' ? 'image/jpeg' : 'application/octet-stream');
+    let filename = 'ficheiro';
+    try {
+      filename = decodeURIComponent(new URL(item.url).pathname.split('/').pop() || filename);
+    } catch { /* mantém o nome genérico */ }
+    filename = filename.replace(/[^\w.\-]+/g, '_') || 'ficheiro';
+    if (!/\.[a-z0-9]{2,5}$/i.test(filename)) {
+      filename += { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp',
+                    'video/mp4': '.mp4', 'audio/ogg': '.ogg', 'audio/mpeg': '.mp3',
+                  }[contentType] || '';
+    }
+    return { blob: new Blob([buf], { type: contentType }), filename, size: buf.length };
+  }
+
+  const MEDIA_METHOD = { photo: 'sendPhoto', video: 'sendVideo', document: 'sendDocument',
+                         audio: 'sendAudio', voice: 'sendVoice' };
+
+  // Upload multipart de um ficheiro já descarregado, com legenda HTML
+  // (repete em texto simples se a formatação for recusada).
+  async function uploadSingleMedia(item, file, captionHtml) {
+    // foto acima de 10 MB não entra no sendPhoto: vai como documento
+    const asDocument = item.type === 'photo' && file.size > MAX_PHOTO_BYTES;
+    const type = asDocument ? 'document' : item.type;
+    const build = (caption, parseMode) => () => {
+      const form = new FormData();
+      form.append('chat_id', target);
+      form.append(type, file.blob, file.filename);
+      if (caption) {
+        form.append('caption', caption);
+        if (parseMode) form.append('parse_mode', 'HTML');
+      }
+      return { body: form }; // o fetch mete o Content-Type multipart com boundary
+    };
+    return sendHtml(MEDIA_METHOD[type], build(captionHtml, true),
+      build(captionHtml ? telegramHtmlToPlain(captionHtml) : '', false));
+  }
+
+  async function sendSingleMedia(item, captionHtml, preloaded = null) {
+    let file = preloaded;
+    if (!file) {
+      try { file = await downloadMedia(item); }
+      catch (e) { logError(`${e.message}; a tentar pelo URL.`); }
+    }
+    if (file) {
+      try {
+        return await uploadSingleMedia(item, file, captionHtml);
+      } catch (e) {
+        if (e.code !== 400 || !MEDIA_FETCH_ERROR.test(e.message)) throw e;
+        // upload recusado (ex.: foto inválida): foto tenta como documento
+        if (item.type === 'photo') {
+          try {
+            return await uploadSingleMedia({ ...item, type: 'document' }, file, captionHtml);
+          } catch (e2) {
+            if (e2.code !== 400 || !MEDIA_FETCH_ERROR.test(e2.message)) throw e2;
+          }
+        }
+        logError(`Telegram recusou o upload de ${item.type}; a tentar pelo URL.`);
+      }
+    }
+    // Última tentativa: URL direto (só resulta fora do CDN do Telegram).
+    const method = MEDIA_METHOD[item.type];
+    const payload = { chat_id: target, [item.type]: item.url };
+    const plain = { chat_id: target, [item.type]: item.url };
     if (captionHtml) {
       payload.caption = captionHtml; payload.parse_mode = 'HTML';
       plain.caption = telegramHtmlToPlain(captionHtml);
@@ -463,11 +570,11 @@ export function createTelegramCopier(options = {}) {
     } catch (e) {
       if (e.code === 400 && MEDIA_FETCH_ERROR.test(e.message)) {
         if (captionHtml) {
-          logError(`não consegui copiar o ficheiro ${item.type} pelo URL; ` +
+          logError(`não consegui copiar o ficheiro ${item.type}; ` +
                    'a enviar só o texto, sem link.');
           return sendTextMessage(captionHtml);
         }
-        const err = new Error(`não consegui copiar o ficheiro ${item.type} pelo URL ` +
+        const err = new Error(`não consegui copiar o ficheiro ${item.type} ` +
           'e não há texto; a saltar sem publicar link.');
         err.code = 'UNSUPPORTED';
         throw err;
@@ -479,28 +586,46 @@ export function createTelegramCopier(options = {}) {
   async function sendAlbum(items, captionHtml) {
     for (let i = 0; i < items.length; i += 10) { // máximo 10 por álbum
       const chunk = items.slice(i, i + 10);
-      const build = (caption, parseMode) => ({
-        chat_id: target,
-        media: chunk.map((item, idx) => {
-          const m = { type: item.type, media: item.url };
-          if (idx === 0 && i === 0 && caption) {
-            m.caption = caption;
+      const caption = i === 0 ? captionHtml : '';
+      // descarregar tudo primeiro: o álbum vai por upload (attach://),
+      // porque pelo URL o Telegram recusa as fotos do telesco.pe
+      const files = [];
+      let allDownloaded = true;
+      for (const item of chunk) {
+        try { files.push(await downloadMedia(item)); }
+        catch (e) { logError(`${e.message}; álbum vai item a item.`); allDownloaded = false; break; }
+      }
+      if (!allDownloaded) {
+        for (let idx = 0; idx < chunk.length; idx++) {
+          await sendSingleMedia(chunk[idx], idx === 0 ? caption : '');
+        }
+        continue;
+      }
+      const build = (cap, parseMode) => () => {
+        const form = new FormData();
+        form.append('chat_id', target);
+        form.append('media', JSON.stringify(chunk.map((item, idx) => {
+          const m = { type: item.type, media: `attach://file${idx}` };
+          if (idx === 0 && cap) {
+            m.caption = cap;
             if (parseMode) m.parse_mode = 'HTML';
           }
           return m;
-        }),
-      });
+        })));
+        files.forEach((file, idx) => form.append(`file${idx}`, file.blob, file.filename));
+        return { body: form };
+      };
       try {
-        await sendHtml('sendMediaGroup', build(captionHtml, true),
-          build(captionHtml ? telegramHtmlToPlain(captionHtml) : '', false));
+        await sendHtml('sendMediaGroup', build(caption, true),
+          build(caption ? telegramHtmlToPlain(caption) : '', false));
       } catch (e) {
-        // Álbum recusado por causa de um URL: enviar item a item (cada um com
-        // o seu fallback) em vez de perder o post inteiro. O sendMediaGroup
-        // é atómico, por isso nada foi publicado ainda — sem duplicar.
+        // Álbum recusado: enviar item a item (reaproveitando os downloads)
+        // em vez de perder o post inteiro. O sendMediaGroup é atómico, por
+        // isso nada foi publicado ainda — sem duplicar.
         if (e.code !== 400 || !MEDIA_FETCH_ERROR.test(e.message)) throw e;
         logError('álbum recusado pelo Telegram; a enviar as fotos uma a uma.');
         for (let idx = 0; idx < chunk.length; idx++) {
-          await sendSingleMedia(chunk[idx], idx === 0 && i === 0 ? captionHtml : '');
+          await sendSingleMedia(chunk[idx], idx === 0 ? caption : '', files[idx]);
         }
       }
     }
@@ -508,7 +633,26 @@ export function createTelegramCopier(options = {}) {
 
   async function publishPost(post) {
     const text = post.textHtml;
-    const caption = text && text.length <= 1024 ? text : ''; // limite de legenda: 1024
+    // Foto e texto vão SEMPRE juntos, na mesma mensagem (legenda), tal como
+    // ele partilhou — incluindo posts reencaminhados com foto. O limite de
+    // legenda do Telegram é 1024 caracteres de texto (sem contar as tags):
+    // se o HTML passar mas o texto couber, a legenda vai em texto simples
+    // para não separar; se o texto passar mesmo dos 1024, a legenda leva o
+    // máximo possível e só o resto vai a seguir, sem perder nem duplicar.
+    let caption = '';
+    let leftover = '';
+    if (text) {
+      const plain = telegramHtmlToPlain(text);
+      if (plain.length <= 1024) {
+        caption = text.length <= 1024 ? text : escapeHtml(plain);
+      } else {
+        let cut = plain.lastIndexOf('\n', 1020);
+        if (cut < 500) cut = plain.lastIndexOf(' ', 1020);
+        if (cut < 500) cut = 1020;
+        caption = escapeHtml(plain.slice(0, cut).trimEnd() + '…');
+        leftover = escapeHtml(plain.slice(cut).trim());
+      }
+    }
     const visual = post.media.filter((m) => m.type === 'photo' || m.type === 'video');
     const docs = post.media.filter((m) => m.type === 'document');
     const audios = post.media.filter((m) => m.type === 'audio' || m.type === 'voice');
@@ -535,7 +679,8 @@ export function createTelegramCopier(options = {}) {
       e.code = 'UNSUPPORTED';
       throw e;
     }
-    if (text && !captionUsed) await sendTextMessage(text); // texto ou legenda longa demais
+    if (text && !captionUsed) await sendTextMessage(text); // post só de texto
+    else if (leftover) await sendTextMessage(leftover); // resto da legenda >1024
     if (post.unsupportedMedia) {
       log(`aviso: o post ${post.postId} tinha média que não dá para copiar ` +
           '(vídeo/documento sem URL direta); copiei o resto.');

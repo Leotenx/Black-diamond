@@ -43,7 +43,9 @@ público de origem (`t.me/eliteroombyten`, com autorização do dono) no canal
 fica só foto e texto).
 Menções a `@joaoten` nas mensagens copiadas são substituídas por `@leotenx`
 (case-insensitive, palavra inteira; a menção fica, links `t.me/joaoten`
-ou `t.me/leotenx` saem como os outros).
+ou `t.me/leotenx` saem como os outros). O nome “João” no texto/legenda
+também passa a “Leo” como palavra inteira, preservando a capitalização
+(João→Leo, joão→leo, JOÃO→LEO).
 
 - Corre **dentro do mesmo serviço Render** (sem worker separado), a verificar a
   página pública `https://t.me/s/eliteroombyten` a cada 60s
@@ -58,7 +60,10 @@ ou `t.me/leotenx` saem como os outros).
   os novos a partir daí são republicados.
 - Copia texto (com negrito/itálico, sem links), fotos com legenda, álbuns
   (`sendMediaGroup`) e vídeos/documentos/áudio quando a página pública expõe
-  URL direta. Erros de rede/API não derrubam o site; tenta outra vez no ciclo
+  URL direta. A média é **descarregada e enviada por upload multipart**
+  (a Bot API recusa buscar pelo URL as fotos do CDN `telesco.pe` — era por
+  isso que chegava só o texto); o URL só é tentado se o download falhar, e
+  o link do ficheiro nunca é publicado. Erros de rede/API não derrubam o site; tenta outra vez no ciclo
   seguinte, respeitando o `retry_after` do Telegram (429).
 - Configuração: `TELEGRAM_SOURCE_CHANNEL` (default `eliteroombyten`),
   `TELEGRAM_TARGET_CHANNEL` (default `@Tenxinvestpublic`),
