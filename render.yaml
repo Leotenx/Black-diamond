@@ -14,3 +14,14 @@ services:
       # sync: false = o Render pede o valor no dashboard, nunca vai no GitHub.
       - key: DATABASE_URL
         sync: false
+      # Bot copiador Telegram: token do @BLACKDIAMONDSSINAISBOTBOT.
+      # sync: false = colas o token só no dashboard do Render (Environment),
+      # nunca no GitHub nem no chat. Sem token, o bot fica desligado.
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_SOURCE_CHANNEL
+        value: eliteroombyten
+      - key: TELEGRAM_TARGET_CHANNEL
+        value: "@Tenxinvestpublic"
+      - key: TELEGRAM_POLL_SECONDS
+        value: "60"

@@ -28,11 +28,49 @@ Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 ```bash
 cd black-diamond
 npm start        # http://localhost:3000
-npm test         # testes do motor de sinais
+npm test         # testes do motor de sinais e do bot copiador (sem token real)
 ```
 
 ## Variáveis de ambiente
 Ver `.env.example`. Nunca ponhas tokens/chaves no código nem no GitHub.
+
+## Bot copiador Telegram (opcional)
+O `telegram-copier.js` republica automaticamente os posts **novos** do canal
+público de origem (`t.me/eliteroombyten`, com autorização do dono) no canal
+`t.me/Tenxinvestpublic`, como mensagens novas do bot `@BLACKDIAMONDSSINAISBOTBOT`
+(sem “reencaminhado de”, e sem links/menções ao canal de origem).
+Menções a `@joaoten` nas mensagens copiadas são substituídas por `@leotenx`
+(case-insensitive, palavra inteira; links `t.me/joaoten` também).
+
+- Corre **dentro do mesmo serviço Render** (sem worker separado), a verificar a
+  página pública `https://t.me/s/eliteroombyten` a cada 60s
+  (`TELEGRAM_POLL_SECONDS`, mínimo 30s).
+- Só arranca se `TELEGRAM_BOT_TOKEN` estiver definido no **Render →
+  Environment**. O token nunca vai no código, no GitHub nem no chat. Sem token,
+  o bot fica desligado e o site funciona exatamente igual.
+- O bot tem de ser **admin com permissão de publicar** no canal de destino.
+- Deduplicação na tabela `telegram_copied` da mesma base de dados (Neon/SQLite):
+  cada post é copiado uma vez só, mesmo após reinícios. Na **primeira ativação
+  o histórico não é copiado** — os posts visíveis são marcados como vistos e só
+  os novos a partir daí são republicados.
+- Copia texto (com negrito/itálico/links), fotos com legenda, álbuns
+  (`sendMediaGroup`) e vídeos/documentos/áudio quando a página pública expõe
+  URL direta. Erros de rede/API não derrubam o site; tenta outra vez no ciclo
+  seguinte, respeitando o `retry_after` do Telegram (429).
+- Configuração: `TELEGRAM_SOURCE_CHANNEL` (default `eliteroombyten`),
+  `TELEGRAM_TARGET_CHANNEL` (default `@Tenxinvestpublic`),
+  `TELEGRAM_POLL_SECONDS` (default `60`). Ver `.env.example`.
+- Guia passo a passo: `GUIA-BOT-COPIADOR.md`.
+
+⚠️ **Limites honestos:**
+- No Render grátis o serviço **adormece após ~15 min sem visitas** e o bot para
+  de verificar até alguém abrir o site. Ao acordar, copia as mensagens novas
+  que apareceram entretanto, sem duplicar (se forem muitíssimas, recua algumas
+  páginas do preview para as apanhar).
+- Vídeos/documentos grandes ou protegidos (sem URL direta na página pública),
+  stickers e sondagens podem não copiar — nesses casos copia o texto, se houver.
+- Edições e apagamentos no canal de origem **não** são refletidos no destino.
+- Só copia enquanto o canal de origem for público e o bot for admin no destino.
 
 ## Como funciona o VIP
 1. A pessoa regista-se, clica “Pedir ativação VIP” e envia 160 € na Revolut para **@leomonde**.

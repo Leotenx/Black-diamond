@@ -1,0 +1,643 @@
+// 💎 BLACK DIAMOND — bot copiador Telegram (flat, sem dependências)
+//
+// Como funciona:
+// - Lê a página pública de preview do canal de origem (https://t.me/s/<canal>),
+//   que é acessível sem login porque o canal é público.
+// - Republicas as mensagens NOVAS no canal de destino através da Bot API,
+//   como mensagens novas do bot (sem "reencaminhado de").
+// - A deduplicação fica na tabela telegram_copied da MESMA base de dados do
+//   site (Neon Postgres ou SQLite, através da função q do server.js).
+// - Na primeira ativação NÃO copia o histórico: marca os posts visíveis como
+//   vistos e só copia os que aparecerem depois.
+// - Corre dentro do mesmo serviço Render (sem worker separado). Sem
+//   TELEGRAM_BOT_TOKEN, fica desligado e o site funciona normalmente.
+//
+// O token NUNCA é escrito nos logs nem no código: vem só da variável de
+// ambiente TELEGRAM_BOT_TOKEN (colada no Render Environment).
+
+const DEFAULT_SOURCE = 'eliteroombyten';
+const DEFAULT_TARGET = '@Tenxinvestpublic';
+const USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+  '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+const MAX_ATTEMPTS_PER_POST = 5; // falhas permanentes (400) antes de saltar o post
+const MAX_CATCHUP_PAGES = 4; // páginas extra ?before= ao acordar de uma pausa longa
+
+// ---------- utilidades ----------
+
+const escapeRegExp = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export function decodeEntities(s) {
+  return String(s ?? '')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => safeCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => safeCodePoint(parseInt(d, 10)))
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
+function safeCodePoint(n) {
+  try { return String.fromCodePoint(n); } catch { return ''; }
+}
+
+export function escapeHtml(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// "https://t.me/eliteroombyten", "@eliteroombyten", "t.me/s/eliteroombyten" -> "eliteroombyten"
+export function normalizeSourceChannel(value) {
+  let v = String(value || '').trim();
+  v = v.replace(/^https?:\/\//i, '').replace(/^(www\.)?(t\.me|telegram\.me)\//i, '');
+  v = v.replace(/^s\//i, '').replace(/^@/, '').replace(/\/.*$/, '');
+  return v || DEFAULT_SOURCE;
+}
+
+// "Tenxinvestpublic" -> "@Tenxinvestpublic"; IDs numéricos (-100...) ficam como estão.
+export function normalizeTargetChannel(value) {
+  let v = String(value || '').trim();
+  v = v.replace(/^https?:\/\//i, '').replace(/^(www\.)?(t\.me|telegram\.me)\//i, '');
+  v = v.replace(/\/.*$/, '');
+  if (!v) return DEFAULT_TARGET;
+  if (/^-?\d+$/.test(v)) return v;
+  return v.startsWith('@') ? v : '@' + v;
+}
+
+// Polling respeitoso: 60s por omissão, mínimo 30s.
+export function pollSecondsFromEnv(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 60;
+  return Math.max(30, Math.floor(n));
+}
+
+function getAttr(tag, name) {
+  const m = String(tag).match(new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, 'i')) ||
+            String(tag).match(new RegExp(`\\b${name}\\s*=\\s*'([^']*)'`, 'i'));
+  return m ? decodeEntities(m[1]) : '';
+}
+const hasClass = (tag, cls) =>
+  getAttr(tag, 'class').split(/\s+/).includes(cls);
+
+// ---------- conversão de HTML do preview -> HTML do Telegram ----------
+
+const ALLOWED_TAGS = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del',
+  'code', 'pre', 'blockquote', 'tg-spoiler']);
+const BLOCK_TAGS = new Set(['p', 'div', 'li', 'ul', 'ol', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+
+function isSourceUrl(href, source) {
+  if (!href) return false;
+  const re = new RegExp(
+    `^(https?:\\/\\/)?(www\\.)?(t\\.me|telegram\\.me)\\/(s\\/)?${escapeRegExp(source)}(\\/|$|\\?)`, 'i');
+  return re.test(href.trim());
+}
+
+// Converte o HTML interno de tgme_widget_message_text para o subconjunto de
+// HTML que a Bot API aceita (parse_mode=HTML), preservando negrito, itálico,
+// código e links. Links para o canal de origem perdem o link (fica só o texto,
+// e se o texto for o próprio URL/menção, a limpeza a seguir remove-o).
+export function htmlToTelegramHtml(html, source = DEFAULT_SOURCE) {
+  const tokens = String(html ?? '').split(/(<[^>]+>)/g);
+  let out = '';
+  const anchorStack = []; // true = link mantido, false = link removido
+  for (const tok of tokens) {
+    if (!tok) continue;
+    if (!tok.startsWith('<')) { out += escapeHtml(decodeEntities(tok)); continue; }
+    const m = tok.match(/^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9-]*)/);
+    if (!m) continue;
+    const closing = m[1] === '/';
+    const name = m[2].toLowerCase();
+    if (name === 'br') { if (!closing) out += '\n'; continue; }
+    if (name === 'a') {
+      if (closing) { if (anchorStack.pop()) out += '</a>'; continue; }
+      const href = getAttr(tok, 'href');
+      const keep = /^(https?:\/\/|tg:\/\/)/i.test(href) && !isSourceUrl(href, source);
+      anchorStack.push(keep);
+      if (keep) out += `<a href="${escapeHtml(href).replace(/"/g, '&quot;')}">`;
+      continue;
+    }
+    if (ALLOWED_TAGS.has(name)) { out += closing ? `</${name}>` : `<${name}>`; continue; }
+    if (BLOCK_TAGS.has(name)) { out += '\n'; continue; }
+    // restantes tags (span, tg-emoji, i.emoji tratado acima como <i>, etc.): só o texto
+  }
+  return out;
+}
+
+// Remove referências ao canal de origem e linhas "Forwarded from ...".
+// Menções a @joaoten passam a @leotenx (o contacto do dono), em qualquer
+// combinação de maiúsculas/minúsculas e só como palavra inteira —
+// @joaotenx, por exemplo, fica como está. Links t.me/joaoten também são
+// reescritos para t.me/leotenx. A substituição é feita ANTES da remoção da
+// origem, para o @leotenx resultante nunca ser apagado por essa limpeza.
+export function cleanTelegramHtml(html, source = DEFAULT_SOURCE) {
+  const esc = escapeRegExp(source);
+  let out = String(html ?? '');
+  out = out.replace(/@joaoten\b/gi, '@leotenx');
+  out = out.replace(/((?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me)\/)joaoten\b/gi, '$1leotenx');
+  out = out.replace(
+    /(^|\n)[ \t]*(Forwarded from|Reencaminhado de|Encaminhado de|Переслано от)[^\n]*/gi, '$1');
+  out = out.replace(new RegExp(
+    `(?:https?:\\/\\/)?(?:www\\.)?(?:t\\.me|telegram\\.me)\\/(?:s\\/)?${esc}(?:\\/\\d+)?\\/?`, 'gi'), '');
+  out = out.replace(new RegExp(`@${esc}\\b`, 'gi'), '');
+  // tags vazias que possam ter ficado (ex.: link cujo texto era o URL removido)
+  for (let i = 0; i < 3; i++) {
+    out = out.replace(/<(a|b|strong|i|em|u|s|code|tg-spoiler)(\s[^>]*)?>\s*<\/\1>/gi, '');
+  }
+  out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+  return out.trim();
+}
+
+export function telegramHtmlToPlain(html) {
+  return decodeEntities(
+    String(html ?? '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''))
+    .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// ---------- parse da página pública https://t.me/s/<canal> ----------
+
+// Extrai o HTML interno do primeiro <div> com a classe dada, contando divs
+// aninhados para não cortar a meio.
+function extractDivInner(html, className) {
+  const re = new RegExp(`<div\\b[^>]*\\bclass="[^"]*\\b${escapeRegExp(className)}\\b[^"]*"[^>]*>`, 'i');
+  const m = re.exec(html);
+  if (!m) return null;
+  let depth = 1;
+  const scan = /<\/?div\b[^>]*>/gi;
+  scan.lastIndex = m.index + m[0].length;
+  let t;
+  while ((t = scan.exec(html))) {
+    if (t[0].startsWith('</')) { depth--; if (depth === 0) return html.slice(m.index + m[0].length, t.index); }
+    else if (!t[0].endsWith('/>')) depth++;
+  }
+  return html.slice(m.index + m[0].length);
+}
+
+const FILE_EXT = /\.(pdf|zip|rar|7z|docx?|xlsx?|pptx?|txt|csv|mp3|ogg|wav|mp4|mov|mkv|webm|apk|epub)(\?|$)/i;
+function isDirectFileUrl(url) {
+  if (!/^https?:\/\//i.test(url || '')) return false;
+  try {
+    const u = new URL(url);
+    if (/(^|\.)t\.me$/i.test(u.hostname) || /telegram\.me$/i.test(u.hostname)) return false;
+    if (/telesco\.pe$/i.test(u.hostname) || /telegram\.org$/i.test(u.hostname)) return true;
+    return FILE_EXT.test(u.pathname);
+  } catch { return false; }
+}
+
+function parseMessageChunk(postId, chunk, source) {
+  const numericId = Number(String(postId).split('/')[1]) || 0;
+  const media = [];
+  const groupedPostIds = new Set();
+  let unsupportedMedia = false;
+
+  const addGroupedId = (href) => {
+    const m = String(href || '').match(
+      new RegExp(`(?:t\\.me|telegram\\.me)/${escapeRegExp(source)}/(\\d+)`, 'i'));
+    if (m) groupedPostIds.add(`${source}/${m[1]}`);
+  };
+
+  // fotos (inclui álbuns: vários tgme_widget_message_photo_wrap no mesmo post)
+  for (const m of chunk.matchAll(/<a\b[^>]*>/gi)) {
+    const tag = m[0];
+    if (hasClass(tag, 'tgme_widget_message_photo_wrap')) {
+      addGroupedId(getAttr(tag, 'href'));
+      const bg = getAttr(tag, 'style').match(/background-image\s*:\s*url\(\s*['"]?([^'")]+)['"]?\s*\)/i);
+      if (bg) media.push({ type: 'photo', url: decodeEntities(bg[1]), at: m.index });
+      else unsupportedMedia = true;
+    } else if (hasClass(tag, 'tgme_widget_message_video_player')) {
+      // player de vídeo (álbum ou vídeo grande): sem URL direta no preview
+      addGroupedId(getAttr(tag, 'href'));
+      unsupportedMedia = true;
+    } else if (hasClass(tag, 'tgme_widget_message_document')) {
+      const href = getAttr(tag, 'href');
+      if (isDirectFileUrl(href)) media.push({ type: 'document', url: href, at: m.index });
+      else unsupportedMedia = true; // documento sem URL direta detetável
+    }
+  }
+  // vídeos com URL direta
+  for (const m of chunk.matchAll(/<video\b[^>]*>/gi)) {
+    const src = getAttr(m[0], 'src');
+    if (src) { media.push({ type: 'video', url: src, at: m.index }); unsupportedMedia = false; }
+  }
+  for (const m of chunk.matchAll(/<source\b[^>]*>/gi)) {
+    const src = getAttr(m[0], 'src');
+    if (src && !media.some((x) => x.url === src)) {
+      media.push({ type: 'video', url: src, at: m.index }); unsupportedMedia = false;
+    }
+  }
+  // áudio / mensagens de voz
+  for (const m of chunk.matchAll(/<audio\b[^>]*>/gi)) {
+    const src = getAttr(m[0], 'src');
+    if (src) media.push({
+      type: /tgme_widget_message_voice/.test(chunk) ? 'voice' : 'audio',
+      url: src, at: m.index,
+    });
+  }
+  if (/tgme_widget_message_(sticker|poll)\b/.test(chunk)) unsupportedMedia = true;
+
+  // ordenar pela posição na página e remover duplicados
+  media.sort((a, b) => a.at - b.at);
+  const seenUrl = new Set();
+  const cleanMedia = media.filter(({ type, url }) => {
+    const k = type + '|' + url;
+    if (seenUrl.has(k)) return false;
+    seenUrl.add(k); return true;
+  }).map(({ type, url }) => ({ type, url }));
+
+  const rawText = extractDivInner(chunk, 'tgme_widget_message_text');
+  const textHtml = rawText == null ? '' :
+    cleanTelegramHtml(htmlToTelegramHtml(rawText, source), source);
+
+  return {
+    postId,
+    numericId,
+    textHtml,
+    textPlain: telegramHtmlToPlain(textHtml),
+    media: cleanMedia,
+    groupedPostIds: [...groupedPostIds].filter((id) => id !== postId),
+    forwarded: /tgme_widget_message_forwarded_from/.test(chunk),
+    unsupportedMedia,
+  };
+}
+
+// Devolve os posts da página, do mais antigo para o mais recente.
+export function parsePreviewHtml(html, source = DEFAULT_SOURCE) {
+  const src = normalizeSourceChannel(source);
+  const starts = [];
+  for (const m of String(html ?? '').matchAll(/<div\b[^>]*\bdata-post="([^"]+)"[^>]*>/gi)) {
+    if (!hasClass(m[0], 'tgme_widget_message')) continue;
+    if (!m[1].startsWith(src + '/')) continue;
+    starts.push({ postId: m[1], tagStart: m.index, contentStart: m.index + m[0].length });
+  }
+  const posts = [];
+  const seen = new Set();
+  for (let i = 0; i < starts.length; i++) {
+    const { postId, contentStart } = starts[i];
+    if (seen.has(postId)) continue;
+    seen.add(postId);
+    const end = i + 1 < starts.length ? starts[i + 1].tagStart : String(html).length;
+    posts.push(parseMessageChunk(postId, String(html).slice(contentStart, end), src));
+  }
+  posts.sort((a, b) => a.numericId - b.numericId);
+  return posts;
+}
+
+// ---------- copiador ----------
+
+class BotApiError extends Error {
+  constructor(message, { code = 0, retryAfter = 0 } = {}) {
+    super(message); this.code = code; this.retryAfter = retryAfter;
+  }
+}
+const isTransient = (e) =>
+  e.code === 0 || e.code === 429 || e.code >= 500 || e.code === 401 || e.code === 403;
+
+export function createTelegramCopier(options = {}) {
+  const env = options.env || process.env;
+  const q = options.q;
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const logger = options.logger || console;
+  const sleep = options.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const apiBase = (options.apiBase || 'https://api.telegram.org').replace(/\/$/, '');
+  const previewBase = (options.previewBase || 'https://t.me/s').replace(/\/$/, '');
+  const sendDelayMs = options.sendDelayMs ?? 1000; // pausa entre posts (limites do Telegram)
+
+  const token = String(options.token ?? env.TELEGRAM_BOT_TOKEN ?? '').trim();
+  const source = normalizeSourceChannel(options.source ?? env.TELEGRAM_SOURCE_CHANNEL);
+  const target = normalizeTargetChannel(options.target ?? env.TELEGRAM_TARGET_CHANNEL);
+  const pollSeconds = pollSecondsFromEnv(options.pollSeconds ?? env.TELEGRAM_POLL_SECONDS);
+  const enabled = Boolean(token) && /^[A-Za-z0-9_]{3,}$/.test(source) && typeof q === 'function';
+
+  const attempts = new Map(); // postId -> nº de falhas permanentes seguidas
+  let running = false;
+  let timer = null;
+  let stopped = false;
+
+  const sanitize = (msg) => token
+    ? String(msg ?? '').split(token).join('[token escondido]') : String(msg ?? '');
+  const log = (...a) => logger.log('[bot-copiador]', ...a.map(sanitize));
+  const logError = (...a) => (logger.error || logger.log)('[bot-copiador]', ...a.map(sanitize));
+
+  async function ensureTable() {
+    await q('CREATE TABLE IF NOT EXISTS telegram_copied(post_id TEXT PRIMARY KEY, copied_at TEXT)');
+  }
+  async function markSeen(postIds) {
+    const now = new Date().toISOString();
+    for (const id of postIds) {
+      await q('INSERT INTO telegram_copied(post_id,copied_at) VALUES(?,?) ' +
+              'ON CONFLICT(post_id) DO NOTHING', [id, now]);
+    }
+  }
+  async function seenIds(posts) {
+    const ids = [...new Set(posts.flatMap((p) => [p.postId, ...p.groupedPostIds]))];
+    if (!ids.length) return new Set();
+    const rows = await q(
+      `SELECT post_id FROM telegram_copied WHERE post_id IN (${ids.map(() => '?').join(',')})`, ids);
+    return new Set(rows.map((r) => r.post_id));
+  }
+
+  async function fetchPreview(beforeId) {
+    const url = `${previewBase}/${source}` + (beforeId ? `?before=${beforeId}` : '');
+    let r;
+    try {
+      r = await fetchImpl(url, {
+        headers: { 'User-Agent': USER_AGENT, 'Accept': 'text/html', 'Accept-Language': 'pt-PT,pt;q=0.9,en;q=0.8' },
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch (e) {
+      throw new BotApiError(`sem rede a ler o canal de origem (${e.message})`);
+    }
+    if (!r.ok) {
+      const retryAfter = Number(r.headers?.get?.('retry-after')) || 0;
+      throw new BotApiError(`página do canal de origem respondeu HTTP ${r.status}`,
+        { code: r.status, retryAfter });
+    }
+    return r.text();
+  }
+
+  async function botCall(method, payload) {
+    for (let attempt = 0; ; attempt++) {
+      let r, j;
+      try {
+        r = await fetchImpl(`${apiBase}/bot${token}/${method}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(30000),
+        });
+        j = await r.json().catch(() => ({}));
+      } catch (e) {
+        throw new BotApiError(`sem rede a falar com a Bot API (${sanitize(e.message)})`);
+      }
+      if (j && j.ok) return j.result;
+      const code = Number(j?.error_code) || r.status || 0;
+      const retryAfter = Number(j?.parameters?.retry_after) || 0;
+      if (code === 429 && attempt < 3) {
+        const wait = Math.max(1, retryAfter || 5);
+        log(`limite do Telegram (429): a esperar ${wait}s antes de repetir ${method}.`);
+        await sleep(wait * 1000);
+        continue;
+      }
+      throw new BotApiError(
+        `Bot API ${method} falhou (${code}): ${sanitize(j?.description || 'erro desconhecido')}`,
+        { code, retryAfter });
+    }
+  }
+
+  const PARSE_ERROR = /can't parse entities|parse entities|unsupported start tag|unclosed|entity/i;
+  const MEDIA_FETCH_ERROR =
+    /failed to get http url|wrong file identifier|file is too big|unsupported|media_|photo_invalid|video_invalid|document_invalid|webpage.*failed/i;
+
+  // Envia com parse_mode HTML; se o Telegram recusar a formatação, repete em texto limpo.
+  async function sendHtml(method, payload, plainPayload) {
+    try { return await botCall(method, payload); }
+    catch (e) {
+      if (e.code === 400 && PARSE_ERROR.test(e.message) && plainPayload) {
+        log(`formatação recusada em ${method}; a repetir em texto simples.`);
+        return botCall(method, plainPayload);
+      }
+      throw e;
+    }
+  }
+
+  async function sendTextMessage(textHtml) {
+    // limite do Telegram: 4096 caracteres por mensagem
+    if (textHtml.length <= 4096) {
+      return sendHtml('sendMessage',
+        { chat_id: target, text: textHtml, parse_mode: 'HTML', disable_web_page_preview: true },
+        { chat_id: target, text: telegramHtmlToPlain(textHtml), disable_web_page_preview: true });
+    }
+    const plain = telegramHtmlToPlain(textHtml);
+    let rest = plain;
+    while (rest.length > 4096) {
+      let cut = rest.lastIndexOf('\n', 4096);
+      if (cut < 1000) cut = 4096;
+      await botCall('sendMessage',
+        { chat_id: target, text: rest.slice(0, cut), disable_web_page_preview: true });
+      rest = rest.slice(cut).replace(/^\n+/, '');
+    }
+    if (rest) await botCall('sendMessage',
+      { chat_id: target, text: rest, disable_web_page_preview: true });
+  }
+
+  // sendPhoto/sendVideo/sendDocument/sendAudio/sendVoice com legenda.
+  // Se o Telegram não conseguir buscar o ficheiro pelo URL, cai para mensagem
+  // de texto com o link, para o post não ficar bloqueado para sempre.
+  async function sendSingleMedia(item, captionHtml) {
+    const method = { photo: 'sendPhoto', video: 'sendVideo', document: 'sendDocument',
+                     audio: 'sendAudio', voice: 'sendVoice' }[item.type];
+    const field = { photo: 'photo', video: 'video', document: 'document',
+                    audio: 'audio', voice: 'voice' }[item.type];
+    const payload = { chat_id: target, [field]: item.url };
+    const plain = { chat_id: target, [field]: item.url };
+    if (captionHtml) {
+      payload.caption = captionHtml; payload.parse_mode = 'HTML';
+      plain.caption = telegramHtmlToPlain(captionHtml);
+    }
+    try {
+      return await sendHtml(method, payload, plain);
+    } catch (e) {
+      if (e.code === 400 && MEDIA_FETCH_ERROR.test(e.message)) {
+        logError(`não consegui copiar o ficheiro ${item.type} pelo URL; ` +
+                 'a enviar o texto com o link do ficheiro.');
+        const text = [captionHtml, escapeHtml(item.url)].filter(Boolean).join('\n');
+        return sendTextMessage(text);
+      }
+      throw e;
+    }
+  }
+
+  async function sendAlbum(items, captionHtml) {
+    for (let i = 0; i < items.length; i += 10) { // máximo 10 por álbum
+      const chunk = items.slice(i, i + 10);
+      const build = (caption, parseMode) => ({
+        chat_id: target,
+        media: chunk.map((item, idx) => {
+          const m = { type: item.type, media: item.url };
+          if (idx === 0 && i === 0 && caption) {
+            m.caption = caption;
+            if (parseMode) m.parse_mode = 'HTML';
+          }
+          return m;
+        }),
+      });
+      try {
+        await sendHtml('sendMediaGroup', build(captionHtml, true),
+          build(captionHtml ? telegramHtmlToPlain(captionHtml) : '', false));
+      } catch (e) {
+        // Álbum recusado por causa de um URL: enviar item a item (cada um com
+        // o seu fallback) em vez de perder o post inteiro. O sendMediaGroup
+        // é atómico, por isso nada foi publicado ainda — sem duplicar.
+        if (e.code !== 400 || !MEDIA_FETCH_ERROR.test(e.message)) throw e;
+        logError('álbum recusado pelo Telegram; a enviar as fotos uma a uma.');
+        for (let idx = 0; idx < chunk.length; idx++) {
+          await sendSingleMedia(chunk[idx], idx === 0 && i === 0 ? captionHtml : '');
+        }
+      }
+    }
+  }
+
+  async function publishPost(post) {
+    const text = post.textHtml;
+    const caption = text && text.length <= 1024 ? text : ''; // limite de legenda: 1024
+    const visual = post.media.filter((m) => m.type === 'photo' || m.type === 'video');
+    const docs = post.media.filter((m) => m.type === 'document');
+    const audios = post.media.filter((m) => m.type === 'audio' || m.type === 'voice');
+    let sentMedia = false;
+    let captionUsed = false;
+
+    if (visual.length >= 2) { await sendAlbum(visual, caption); sentMedia = true; captionUsed = Boolean(caption); }
+    else if (visual.length === 1) { await sendSingleMedia(visual[0], caption); sentMedia = true; captionUsed = Boolean(caption); }
+
+    for (const doc of docs) {
+      const cap = !sentMedia && !captionUsed ? caption : '';
+      await sendSingleMedia(doc, cap);
+      sentMedia = true; captionUsed = captionUsed || Boolean(cap);
+    }
+    for (const audio of audios) {
+      const cap = !sentMedia && !captionUsed ? caption : '';
+      await sendSingleMedia(audio, cap);
+      sentMedia = true; captionUsed = captionUsed || Boolean(cap);
+    }
+
+    if (!sentMedia && !text) {
+      const e = new Error('post sem texto nem média copiável (ex.: vídeo/documento ' +
+        'protegido, sticker ou sondagem); a saltar.');
+      e.code = 'UNSUPPORTED';
+      throw e;
+    }
+    if (text && !captionUsed) await sendTextMessage(text); // texto ou legenda longa demais
+    if (post.unsupportedMedia) {
+      log(`aviso: o post ${post.postId} tinha média que não dá para copiar ` +
+          '(vídeo/documento sem URL direta); copiei o resto.');
+    }
+  }
+
+  async function runOnce() {
+    if (!enabled) return { ok: false, enabled: false, copied: 0 };
+    if (running) return { ok: true, copied: 0, skippedRunning: true };
+    running = true;
+    try {
+      await ensureTable();
+      let posts = parsePreviewHtml(await fetchPreview(), source);
+      if (!posts.length) {
+        log('nenhum post visível na página do canal de origem; nada a fazer.');
+        return { ok: true, copied: 0, empty: true };
+      }
+
+      // Primeira ativação para este canal: marcar o histórico como visto,
+      // sem republicar nada. Só os posts novos a partir daqui são copiados.
+      const countRows = await q(
+        'SELECT COUNT(*) AS n FROM telegram_copied WHERE post_id LIKE ?', [source + '/%']);
+      if (Number(countRows[0]?.n || 0) === 0) {
+        const ids = posts.flatMap((p) => [p.postId, ...p.groupedPostIds]);
+        await markSeen(ids);
+        log(`primeira ativação: ${posts.length} posts antigos marcados como vistos ` +
+            '(histórico NÃO copiado). A partir de agora copio só os novos.');
+        return { ok: true, copied: 0, firstActivation: true, marked: ids.length };
+      }
+
+      // Se todos os posts visíveis são novos (ex.: serviço adormeceu muito
+      // tempo), recuar páginas com ?before= para não perder mensagens.
+      let seen = await seenIds(posts);
+      for (let page = 0; page < MAX_CATCHUP_PAGES; page++) {
+        if (posts.some((p) => seen.has(p.postId))) break;
+        const oldest = Math.min(...posts.map((p) => p.numericId));
+        if (!oldest) break;
+        const older = parsePreviewHtml(await fetchPreview(oldest), source)
+          .filter((p) => p.numericId < oldest);
+        if (!older.length) break;
+        const byId = new Map(posts.map((p) => [p.postId, p]));
+        for (const p of older) if (!byId.has(p.postId)) byId.set(p.postId, p);
+        posts = [...byId.values()].sort((a, b) => a.numericId - b.numericId);
+        seen = await seenIds(posts);
+      }
+
+      const fresh = posts.filter((p) => !seen.has(p.postId));
+      let copied = 0, skipped = 0, retryAfter = 0;
+      for (let i = 0; i < fresh.length; i++) {
+        const post = fresh[i];
+        try {
+          await publishPost(post);
+          await markSeen([post.postId, ...post.groupedPostIds]); // só após sucesso
+          attempts.delete(post.postId);
+          copied++;
+          log(`copiado ${post.postId} -> ${target}`);
+        } catch (e) {
+          if (e.code === 'UNSUPPORTED') {
+            logError(`post ${post.postId}: ${e.message}`);
+            await markSeen([post.postId, ...post.groupedPostIds]);
+            skipped++;
+          } else if (isTransient(e)) {
+            // rede / 429 / token ou permissões: parar o ciclo e tentar no
+            // próximo, sem marcar nada (não duplica).
+            logError(`post ${post.postId} não copiado (tento outra vez no próximo ciclo): ${e.message}`);
+            retryAfter = e.retryAfter || 0;
+            break;
+          } else {
+            const n = (attempts.get(post.postId) || 0) + 1;
+            attempts.set(post.postId, n);
+            logError(`post ${post.postId} falhou (${n}/${MAX_ATTEMPTS_PER_POST}): ${e.message}`);
+            if (n >= MAX_ATTEMPTS_PER_POST) {
+              logError(`post ${post.postId} saltado após ${n} falhas para não bloquear os seguintes.`);
+              await markSeen([post.postId, ...post.groupedPostIds]);
+              attempts.delete(post.postId);
+              skipped++;
+            }
+          }
+        }
+        if (i + 1 < fresh.length && sendDelayMs > 0) await sleep(sendDelayMs);
+      }
+      return { ok: true, copied, skipped, retryAfter };
+    } catch (e) {
+      // Erros nunca derrubam o site: regista e tenta no próximo ciclo.
+      logError(`ciclo falhou (tento outra vez no próximo): ${e.message}`);
+      return { ok: false, copied: 0, error: sanitize(e.message), retryAfter: e.retryAfter || 0 };
+    } finally {
+      running = false;
+    }
+  }
+
+  function start() {
+    if (!token) {
+      log('desligado: TELEGRAM_BOT_TOKEN não definido. O site funciona normalmente; ' +
+          'cola o token no Render (Environment) para ativar o bot copiador.');
+      return api;
+    }
+    if (!enabled) {
+      logError('desligado: configuração inválida (canal de origem ou base de dados).');
+      return api;
+    }
+    stopped = false;
+    log(`ativado: a copiar posts novos de t.me/${source} para ${target} ` +
+        `a cada ${pollSeconds}s.`);
+    const loop = async () => {
+      const summary = await runOnce().catch(() => ({}));
+      if (stopped) return;
+      const wait = Math.max(pollSeconds, Number(summary?.retryAfter) || 0);
+      timer = setTimeout(loop, wait * 1000);
+      timer.unref?.();
+    };
+    timer = setTimeout(loop, options.initialDelayMs ?? 3000);
+    timer.unref?.();
+    return api;
+  }
+
+  function stop() {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    timer = null;
+  }
+
+  const api = {
+    enabled, source, target, pollSeconds,
+    runOnce, start, stop,
+    // exposto para testes/diagnóstico (sem o token)
+    config: { source, target, pollSeconds, enabled },
+  };
+  return api;
+}
+
+// Atalho usado pelo server.js: cria e arranca (ou regista o aviso sem token).
+export function startTelegramCopier(options = {}) {
+  return createTelegramCopier(options).start();
+}

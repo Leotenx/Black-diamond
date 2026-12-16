@@ -1,6 +1,7 @@
 import http from 'node:http';import fs from 'node:fs';import path from 'node:path';
 import crypto from 'node:crypto';import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';import {analyze} from './indicators.js';
+import {startTelegramCopier} from './telegram-copier.js';
 const root=path.dirname(fileURLToPath(import.meta.url)); // flat: tudo na raiz
 const PORT=process.env.PORT||3000, ADMIN=(process.env.ADMIN_EMAIL||'Yakusaladeira6@hotmail.com').toLowerCase();
 
@@ -168,4 +169,15 @@ export const server=http.createServer(async(req,res)=>{
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  initDb().catch(e=>console.error('Erro a preparar a base de dados:',e.message));
  server.listen(PORT,()=>console.log(`BLACK DIAMOND em http://localhost:${PORT}`));
+ // Bot copiador Telegram: corre neste mesmo serviço (sem worker separado),
+ // usando a mesma camada q/BD. Só arranca com TELEGRAM_BOT_TOKEN definido
+ // (colado no Render Environment, nunca no código/GitHub/chat). Sem token,
+ // regista o aviso e o site funciona exatamente igual.
+ if((process.env.TELEGRAM_BOT_TOKEN||'').trim()){
+  try{startTelegramCopier({q,env:process.env})}
+  catch(e){console.error('Bot copiador Telegram não arrancou (site continua):',e.message)}
+ }else{
+  console.log('[bot-copiador] desligado: TELEGRAM_BOT_TOKEN não definido. '+
+   'O site funciona normalmente; cola o token no Render (Environment) para ativar.');
+ }
 }
