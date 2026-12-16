@@ -1,0 +1,3 @@
+{"name":"black-diamond","version":"1.0.0","type":"module","private":true,
+ "engines":{"node":">=22.5"},
+ "scripts":{"start":"node server.js","test":"node --test smoke.test.js"}}

@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: black-diamond
+    runtime: node
+    plan: free
+    buildCommand: echo "sem build"
+    startCommand: node server.js
+    envVars:
+      - key: ADMIN_EMAIL
+        value: Yakusaladeira6@hotmail.com
+      - key: TIMEZONE
+        value: Europe/Lisbon
