@@ -22,6 +22,12 @@ O que fica a funcionar:
   voltar à zona vermelha. A foto do fecho sai uma única vez; se a fonte de
   velas falhar nesse momento, o bot tenta outra vez no minuto seguinte —
   nunca manda gráfico inventado.
+- **Stop Loss mais longe um pouco:** a distância do SL passou de 1,2× para
+  **1,6× o ATR** (+33%), para a entrada não tocar no SL só com o ruído
+  normal do mercado. Os TP1/TP2/TP3 acompanham a nova distância
+  (1:1 / 1:2 / 1:3), por isso também ficam mais longe. ⚠️ Aviso honesto:
+  quando o SL bate, **a perda é maior** do que antes, e os alvos podem
+  demorar mais a chegar (ou não chegar). Dá mais espaço, não garante nada.
 - Quando aceitares um cliente VIP no painel Admin do site (depois de ele pagar),
   o site gera um **link de convite único** (só entra 1 pessoa, válido 7 dias).
   O link aparece no painel Admin para enviares ao cliente e também no dashboard dele.
@@ -64,7 +70,8 @@ entra no canal VIP e olha para o endereço da página — o número que começa 
 1. Descompacta o ZIP novo que te mandei.
 2. GitHub → repositório **Black-diamond** → **Upload files** → seleciona **todos**
    os ficheiros soltos (não o ZIP fechado; é importante irem juntos
-   `telegram-vip.js`, `trade-chart.js` e `server.js`) → **Commit changes**.
+   `indicators.js` — é onde está o SL mais longe —, `telegram-vip.js`,
+   `trade-chart.js` e `server.js`) → **Commit changes**.
    Os com o mesmo nome são substituídos;
    contas, cores e o bot copiador ficam iguais. Não é preciso nenhuma
    variável nova no Render para as fotos do gráfico.

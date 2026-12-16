@@ -121,6 +121,13 @@ privado) no Render, o `telegram-vip.js`:
   reinícios não duplicam; se a fonte de velas falhar no fecho, tenta outra
   vez no ciclo seguinte (nunca gráfico inventado). `TELEGRAM_VIP_CHART=0`
   desliga só as fotos.
+- **Stop Loss mais longe** (`indicators.js`): distância do SL = **1,6× ATR**
+  (antes 1,2×, +33%), com chão mínimo de 0,13% do preço e teto de
+  segurança de 2% do preço. TP1/TP2/TP3 derivam da mesma distância
+  (risco/recompensa **1:1 / 1:2 / 1:3**), por isso os alvos também ficam
+  mais longe. ⚠️ Aviso honesto: SL mais longe dá mais espaço ao ruído
+  normal (menos SL por entrada cedo), mas **a perda é maior quando o SL
+  bate** e os TPs demoram mais / podem não chegar. Não garante acertos.
 - o canal público continua só com FREE (copiador); os VIP nunca vão lá.
 - sem o ID do canal, fica desligado sem partir o site. O bot tem de ser admin
   do canal privado com publicar + convidar utilizadores.
