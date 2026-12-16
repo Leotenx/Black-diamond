@@ -114,7 +114,13 @@ async function signals(){
 // se a fonte falhar, lança e nada é publicado (nunca sinal inventado).
 async function vipSignal(asset,tf){
  const{candles:cs,source}=await candles(asset,tf);
- return{...analyze(asset,tf,cs),source};
+ return{...analyze(asset,tf,cs),source,candles:cs.slice(-80)};
+}
+// Velas reais (mesma fonte pública) para a foto do gráfico de cada
+// operação VIP, na abertura e depois do fecho (TP3/SL).
+async function vipCandles(asset,tf){
+ const{candles:cs,source}=await candles(asset,tf);
+ return{candles:cs.slice(-80),source};
 }
 // Preço real atual (último fecho 15m das mesmas fontes públicas) para os
 // avisos TP1/TP2/TP3/SL das operações VIP. Fonte falhou = lança, e nenhum
@@ -125,7 +131,7 @@ async function vipPrice(asset){
  if(!Number.isFinite(price)||price<=0)throw new Error('Preço indisponível neste momento');
  return{price,source};
 }
-const telegramVip=createTelegramVip({q,env:process.env,getSignal:vipSignal,getPrice:vipPrice});
+const telegramVip=createTelegramVip({q,env:process.env,getSignal:vipSignal,getPrice:vipPrice,getCandles:vipCandles});
 const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.jpg':'image/jpeg','.png':'image/png','.json':'application/json','.webmanifest':'application/manifest+json'};
 export const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://x'),p=url.pathname;

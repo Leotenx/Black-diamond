@@ -1,0 +1,349 @@
+// BLACK DIAMOND — foto do gráfico real de cada operação VIP.
+//
+// Desenha um PNG 1200x760 sem dependências (raster próprio + zlib do Node):
+// velas verdes/vermelhas REAIS da fonte pública que gerou/acompanhou o
+// sinal, zona verde de lucro (Entry→TP3), zona vermelha de stop
+// (Entry→SL) e linhas Entry/TP1/TP2/TP3/SL com os preços. Nunca inventa
+// preços: sem velas reais válidas, lança erro e nenhuma foto é enviada.
+
+import zlib from 'node:zlib';
+
+export const CHART_WIDTH = 1200;
+export const CHART_HEIGHT = 760;
+
+// Fonte bitmap 5x7 (só maiúsculas ASCII; acentos são removidos no texto).
+const FONT = {
+  A: ['01110','10001','10001','11111','10001','10001','10001'],
+  B: ['11110','10001','10001','11110','10001','10001','11110'],
+  C: ['01110','10001','10000','10000','10000','10001','01110'],
+  D: ['11100','10010','10001','10001','10001','10010','11100'],
+  E: ['11111','10000','10000','11110','10000','10000','11111'],
+  F: ['11111','10000','10000','11110','10000','10000','10000'],
+  G: ['01110','10001','10000','10111','10001','10001','01111'],
+  H: ['10001','10001','10001','11111','10001','10001','10001'],
+  I: ['01110','00100','00100','00100','00100','00100','01110'],
+  J: ['00111','00010','00010','00010','00010','10010','01100'],
+  K: ['10001','10010','10100','11000','10100','10010','10001'],
+  L: ['10000','10000','10000','10000','10000','10000','11111'],
+  M: ['10001','11011','10101','10101','10001','10001','10001'],
+  N: ['10001','11001','10101','10011','10001','10001','10001'],
+  O: ['01110','10001','10001','10001','10001','10001','01110'],
+  P: ['11110','10001','10001','11110','10000','10000','10000'],
+  Q: ['01110','10001','10001','10001','10101','10010','01101'],
+  R: ['11110','10001','10001','11110','10100','10010','10001'],
+  S: ['01111','10000','10000','01110','00001','00001','11110'],
+  T: ['11111','00100','00100','00100','00100','00100','00100'],
+  U: ['10001','10001','10001','10001','10001','10001','01110'],
+  V: ['10001','10001','10001','10001','10001','01010','00100'],
+  W: ['10001','10001','10001','10101','10101','10101','01010'],
+  X: ['10001','01010','00100','00100','00100','01010','10001'],
+  Y: ['10001','01010','00100','00100','00100','00100','00100'],
+  Z: ['11111','00001','00010','00100','01000','10000','11111'],
+  '0': ['01110','10001','10011','10101','11001','10001','01110'],
+  '1': ['00100','01100','00100','00100','00100','00100','01110'],
+  '2': ['01110','10001','00001','00010','00100','01000','11111'],
+  '3': ['11110','00001','00001','01110','00001','00001','11110'],
+  '4': ['00010','00110','01010','10010','11111','00010','00010'],
+  '5': ['11111','10000','11110','00001','00001','10001','01110'],
+  '6': ['00110','01000','10000','11110','10001','10001','01110'],
+  '7': ['11111','00001','00010','00100','01000','01000','01000'],
+  '8': ['01110','10001','10001','01110','10001','10001','01110'],
+  '9': ['01110','10001','10001','01111','00001','00010','01100'],
+  ' ': ['00000','00000','00000','00000','00000','00000','00000'],
+  '.': ['00000','00000','00000','00000','00000','01100','01100'],
+  ',': ['00000','00000','00000','00000','01100','00100','01000'],
+  ':': ['00000','01100','01100','00000','01100','01100','00000'],
+  '/': ['00001','00001','00010','00100','01000','10000','10000'],
+  '-': ['00000','00000','00000','01110','00000','00000','00000'],
+  '+': ['00100','00100','00100','01110','00100','00100','00100'],
+  '(': ['00010','00100','01000','01000','01000','00100','00010'],
+  ')': ['01000','00100','00010','00010','00010','00100','01000'],
+  '%': ['11001','11010','00010','00100','01000','01011','10011'],
+  '=': ['00000','00000','11111','00000','11111','00000','00000'],
+  '>': ['10000','01000','00100','00010','00100','01000','10000'],
+  '<': ['00001','00010','00100','01000','00100','00010','00001'],
+};
+
+const COLORS = {
+  bg: [5, 5, 10], panel: [12, 10, 22], grid: [42, 38, 62],
+  gold: [212, 175, 55], goldLight: [245, 214, 120], purple: [139, 92, 246],
+  white: [245, 245, 250], muted: [170, 165, 190],
+  green: [22, 199, 132], greenDark: [10, 92, 62],
+  red: [234, 57, 67], redDark: [110, 22, 34],
+  cyan: [80, 200, 255],
+};
+
+function asciiText(s) {
+  return String(s ?? '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase().replace(/[^A-Z0-9 .,:\/\-+()%>=<]/g, ' ');
+}
+
+class Raster {
+  constructor(width, height, bg) {
+    this.w = width; this.h = height;
+    this.px = new Uint8Array(width * height * 3);
+    for (let i = 0; i < width * height; i++) this.px.set(bg, i * 3);
+  }
+  set(x, y, color, alpha = 1) {
+    x = Math.round(x); y = Math.round(y);
+    if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
+    const i = (y * this.w + x) * 3;
+    if (alpha >= 1) { this.px.set(color, i); return; }
+    for (let c = 0; c < 3; c++) {
+      this.px[i + c] = Math.round(this.px[i + c] * (1 - alpha) + color[c] * alpha);
+    }
+  }
+  rect(x0, y0, x1, y1, color, alpha = 1) {
+    const [xa, xb] = [Math.min(x0, x1), Math.max(x0, x1)];
+    const [ya, yb] = [Math.min(y0, y1), Math.max(y0, y1)];
+    for (let y = Math.floor(ya); y <= Math.ceil(yb); y++) {
+      for (let x = Math.floor(xa); x <= Math.ceil(xb); x++) this.set(x, y, color, alpha);
+    }
+  }
+  frame(x0, y0, x1, y1, color, thick = 2) {
+    this.rect(x0, y0, x1, y0 + thick - 1, color);
+    this.rect(x0, y1 - thick + 1, x1, y1, color);
+    this.rect(x0, y0, x0 + thick - 1, y1, color);
+    this.rect(x1 - thick + 1, y0, x1, y1, color);
+  }
+  hline(x0, x1, y, color, { thick = 2, dash = 0, alpha = 1 } = {}) {
+    for (let x = Math.floor(x0); x <= Math.ceil(x1); x++) {
+      if (dash && Math.floor((x - x0) / dash) % 2 === 1) continue;
+      for (let t = 0; t < thick; t++) this.set(x, y + t, color, alpha);
+    }
+  }
+  vline(x, y0, y1, color, { thick = 2, dash = 0, alpha = 1 } = {}) {
+    for (let y = Math.floor(Math.min(y0, y1)); y <= Math.ceil(Math.max(y0, y1)); y++) {
+      if (dash && Math.floor((y - Math.min(y0, y1)) / dash) % 2 === 1) continue;
+      for (let t = 0; t < thick; t++) this.set(x + t, y, color, alpha);
+    }
+  }
+  text(str, x, y, color, scale = 2) {
+    const s = asciiText(str);
+    let cx = x;
+    for (const ch of s) {
+      const glyph = FONT[ch] || FONT[' '];
+      for (let r = 0; r < 7; r++) {
+        for (let c = 0; c < 5; c++) {
+          if (glyph[r][c] === '1') {
+            this.rect(cx + c * scale, y + r * scale,
+                      cx + c * scale + scale - 1, y + r * scale + scale - 1, color);
+          }
+        }
+      }
+      cx += 6 * scale;
+    }
+    return cx - x;
+  }
+  textWidth(str, scale = 2) { return asciiText(str).length * 6 * scale; }
+  diamond(cx, cy, r, color) {
+    for (let dy = -r; dy <= r; dy++) {
+      const half = Math.round(r * (1 - Math.abs(dy) / r));
+      this.rect(cx - half, cy + dy, cx + half, cy + dy, color);
+    }
+    this.vline(cx, cy - r, cy + r, COLORS.bg, { thick: 2, alpha: 0.55 });
+    this.hline(cx - r, cx + r, cy, COLORS.bg, { thick: 2, alpha: 0.55 });
+  }
+}
+
+// --- PNG (RGB, sem dependências): IHDR + IDAT(zlib) + IEND, com CRC32. ---
+const CRC_TABLE = (() => {
+  const table = new Int32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c;
+  }
+  return table;
+})();
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([len, body, crc]);
+}
+export function encodePng(raster) {
+  const { w, h, px } = raster;
+  const raw = Buffer.alloc(h * (1 + w * 3));
+  for (let y = 0; y < h; y++) {
+    raw[y * (1 + w * 3)] = 0; // filtro None
+    Buffer.from(px.buffer, px.byteOffset + y * w * 3, w * 3)
+      .copy(raw, y * (1 + w * 3) + 1);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;  // bit depth
+  ihdr[9] = 2;  // color type RGB
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', zlib.deflateSync(raw, { level: 6 })),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
+
+export function normalizeTrade(input = {}) {
+  const t = {
+    asset: input.asset || 'XAUUSD',
+    timeframe: input.timeframe || '15m',
+    direction: input.direction === 'SELL' ? 'SELL' : 'BUY',
+    entry: num(input.entry),
+    stopLoss: num(input.stopLoss ?? input.stop_loss),
+    tp1: num(input.takeProfit1 ?? input.tp1),
+    tp2: num(input.takeProfit2 ?? input.tp2),
+    tp3: num(input.takeProfit3 ?? input.tp3),
+    createdAt: input.createdAt || input.created_at || null,
+    source: input.source || null,
+  };
+  if ([t.entry, t.stopLoss, t.tp1, t.tp2, t.tp3].some((v) => v === null)) {
+    throw new Error('níveis da operação em falta para desenhar o gráfico');
+  }
+  return t;
+}
+
+export function cleanCandles(candles, max = 64) {
+  const clean = (Array.isArray(candles) ? candles : [])
+    .map((c) => ({ t: num(c?.t), o: num(c?.o), h: num(c?.h), l: num(c?.l), c: num(c?.c) }))
+    .filter((c) => [c.o, c.h, c.l, c.c].every((v) => v !== null && v > 0) &&
+                   c.h >= Math.max(c.o, c.c) && c.l <= Math.min(c.o, c.c))
+    .slice(-max);
+  if (clean.length < 10) throw new Error('velas reais insuficientes para a foto do gráfico');
+  return clean;
+}
+
+const fmt = (asset, v) => Number(v).toFixed(asset === 'BTCUSD' ? 1 : 2);
+
+// Desenha a foto da operação. outcome: 'OPEN' | 'TP1' | 'TP2' | 'TP3' | 'SL'
+// (só muda o título/cor de destaque; os níveis são sempre os reais).
+export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
+                                      outcome = 'OPEN', currentPrice = null,
+                                      source = null } = {}) {
+  const trade = normalizeTrade(rawTrade);
+  const candles = cleanCandles(rawCandles);
+  const assetLabel = trade.asset === 'BTCUSD' ? 'BTC/USD' : 'XAU/USD';
+  const long = trade.direction === 'BUY';
+  const lastClose = candles.at(-1).c;
+  const nowPrice = num(currentPrice) ?? lastClose;
+
+  const levels = [
+    { key: 'TP3', label: 'TP3', value: trade.tp3, color: COLORS.green },
+    { key: 'TP2', label: 'TP2', value: trade.tp2, color: COLORS.green },
+    { key: 'TP1', label: 'TP1', value: trade.tp1, color: COLORS.green },
+    { key: 'ENTRY', label: 'ENTRY', value: trade.entry, color: COLORS.goldLight },
+    { key: 'SL', label: 'SL', value: trade.stopLoss, color: COLORS.red },
+  ];
+  let lo = Math.min(...candles.map((c) => c.l), ...levels.map((l) => l.value), nowPrice);
+  let hi = Math.max(...candles.map((c) => c.h), ...levels.map((l) => l.value), nowPrice);
+  if (!(hi > lo)) { hi += 1; lo -= 1; }
+  const pad = (hi - lo) * 0.07;
+  lo -= pad; hi += pad;
+
+  const img = new Raster(CHART_WIDTH, CHART_HEIGHT, COLORS.bg);
+  // Moldura + faixa roxa/dourada (cores da casa: preto, roxo, dourado).
+  img.frame(10, 10, CHART_WIDTH - 11, CHART_HEIGHT - 11, COLORS.gold, 3);
+  img.rect(13, 13, CHART_WIDTH - 14, 18, COLORS.purple);
+  img.rect(13, CHART_HEIGHT - 19, CHART_WIDTH - 14, CHART_HEIGHT - 14, COLORS.purple);
+
+  // Cabeçalho.
+  img.diamond(62, 58, 26, COLORS.gold);
+  img.text('BLACK DIAMOND VIP', 104, 34, COLORS.goldLight, 4);
+  const outcomeLabel = outcome === 'OPEN' ? 'OPERACAO ABERTA'
+    : outcome === 'SL' ? 'OPERACAO FECHADA - SL'
+    : `OPERACAO FECHADA - ${outcome}`;
+  const outcomeColor = outcome === 'SL' ? COLORS.red
+    : outcome === 'OPEN' ? COLORS.cyan : COLORS.green;
+  img.text(`${assetLabel} ${trade.timeframe} ${trade.direction}`, 104, 72, COLORS.white, 3);
+  const ow = img.textWidth(outcomeLabel, 3);
+  img.text(outcomeLabel, CHART_WIDTH - 44 - ow, 44, outcomeColor, 3);
+  const nowLabel = `ATUAL ${fmt(trade.asset, nowPrice)}`;
+  img.text(nowLabel, CHART_WIDTH - 44 - img.textWidth(nowLabel, 2), 76, COLORS.muted, 2);
+
+  // Área do gráfico + etiquetas de preço à direita.
+  const X0 = 54, X1 = 928, Y0 = 126, Y1 = 648;
+  img.rect(X0, Y0, X1, Y1, COLORS.panel);
+  const y = (price) => Y0 + (hi - price) / (hi - lo) * (Y1 - Y0);
+  for (let i = 0; i <= 6; i++) {
+    const gy = Y0 + i * (Y1 - Y0) / 6;
+    img.hline(X0, X1, gy, COLORS.grid, { thick: 1, alpha: 0.65 });
+    const gp = hi - i * (hi - lo) / 6;
+    img.text(fmt(trade.asset, gp), X1 + 14, gy - 7, COLORS.muted, 2);
+  }
+  for (let i = 1; i < 6; i++) {
+    img.vline(X0 + i * (X1 - X0) / 6, Y0, Y1, COLORS.grid, { thick: 1, alpha: 0.4 });
+  }
+
+  // Zonas: verde Entry→TP3 (lucro), vermelha Entry→SL (stop).
+  img.rect(X0, y(trade.tp3), X1, y(trade.entry), COLORS.green, 0.16);
+  img.rect(X0, y(trade.entry), X1, y(trade.stopLoss), COLORS.red, 0.16);
+  const zoneLabelY = (a, b) => Math.min(y(a), y(b)) + 8;
+  if (Math.abs(y(trade.tp3) - y(trade.entry)) > 30) {
+    img.text('ZONA TP', X0 + 12, zoneLabelY(trade.tp3, trade.entry), COLORS.green, 2);
+  }
+  if (Math.abs(y(trade.stopLoss) - y(trade.entry)) > 30) {
+    img.text('ZONA SL', X0 + 12, zoneLabelY(trade.entry, trade.stopLoss), COLORS.red, 2);
+  }
+
+  // Velas reais.
+  const slotW = (X1 - X0) / candles.length;
+  const bodyW = Math.max(3, Math.floor(slotW * 0.62));
+  candles.forEach((c, i) => {
+    const cx = X0 + slotW * (i + 0.5);
+    const up = c.c >= c.o;
+    const color = up ? COLORS.green : COLORS.red;
+    img.vline(cx, y(c.h), y(c.l), color, { thick: 2 });
+    img.rect(cx - bodyW / 2, y(Math.max(c.o, c.c)),
+             cx + bodyW / 2, Math.max(y(Math.min(c.o, c.c)), y(Math.max(c.o, c.c)) + 2),
+             color);
+  });
+
+  // Momento da entrada (vela da abertura), se estiver na janela desenhada.
+  const createdMs = trade.createdAt ? Date.parse(trade.createdAt) : NaN;
+  if (Number.isFinite(createdMs)) {
+    let idx = -1;
+    candles.forEach((c, i) => { if (c.t !== null && c.t <= createdMs) idx = i; });
+    if (idx >= 0 && idx < candles.length - 1) {
+      const cx = X0 + slotW * (idx + 0.5);
+      img.vline(cx, Y0, Y1, COLORS.gold, { thick: 2, dash: 10, alpha: 0.85 });
+      img.text('ENTRADA', Math.min(cx + 8, X1 - 110), Y0 + 8, COLORS.goldLight, 2);
+    }
+  }
+
+  // Linhas dos níveis + etiquetas com preço (à direita, sem sobrepor muito).
+  const labelYs = [];
+  for (const level of levels) {
+    const ly = y(level.value);
+    img.hline(X0, X1, ly, level.color,
+              { thick: level.key === 'ENTRY' ? 3 : 2, dash: level.key === 'ENTRY' ? 0 : 14 });
+    let ty = Math.max(Y0 + 2, Math.min(Y1 - 22, ly - 10));
+    for (const used of labelYs) if (Math.abs(ty - used) < 24) ty = used + 24;
+    labelYs.push(ty);
+    img.rect(X1 + 8, ty - 3, CHART_WIDTH - 36, ty + 21, COLORS.panel);
+    img.frame(X1 + 8, ty - 3, CHART_WIDTH - 36, ty + 21, level.color, 2);
+    img.text(`${level.label} ${fmt(trade.asset, level.value)}`,
+             X1 + 16, ty + 2, level.color, 2);
+  }
+
+  // Preço atual (último fecho real / preço do fecho).
+  img.hline(X0, X1, y(nowPrice), COLORS.cyan, { thick: 2, dash: 5, alpha: 0.9 });
+
+  img.frame(X0, Y0, X1, Y1, COLORS.gold, 2);
+
+  // Rodapé: fonte real + aviso (sem promessa de lucro).
+  const src = asciiText(source || trade.source || 'FONTE PUBLICA').slice(0, 44);
+  img.text(`VELAS REAIS: ${src}`, 54, 672, COLORS.muted, 2);
+  img.text(long ? 'BUY: TP ACIMA DA ENTRY, SL ABAIXO' : 'SELL: TP ABAIXO DA ENTRY, SL ACIMA',
+           54, 698, COLORS.muted, 2);
+  const warn = 'ANALISE EDUCACIONAL - OPERAR ENVOLVE RISCO';
+  img.text(warn, CHART_WIDTH - 44 - img.textWidth(warn, 2), 698, COLORS.gold, 2);
+  img.diamond(CHART_WIDTH - 66, 672, 12, COLORS.gold);
+
+  return encodePng(img);
+}

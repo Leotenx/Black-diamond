@@ -33,3 +33,6 @@ services:
       # Avisos TP1/TP2/TP3/SL: intervalo (segundos) de vigilância do preço.
       - key: TELEGRAM_VIP_MONITOR_SECONDS
         value: "60"
+      # Foto do gráfico real na abertura e no fecho de cada operação VIP.
+      - key: TELEGRAM_VIP_CHART
+        value: "1"

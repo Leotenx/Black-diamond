@@ -28,13 +28,22 @@ function mockBotApi() {
   let inviteN = 0;
   const fetchImpl = async (url, opts = {}) => {
     const method = String(url).split('/').at(-1);
-    const payload = JSON.parse(opts.body || '{}');
+    let payload;
+    if (opts.body instanceof FormData) {
+      payload = {};
+      for (const [k, v] of opts.body.entries()) {
+        payload[k] = v instanceof Blob
+          ? { blob: v, type: v.type, size: v.size, name: v.name } : v;
+      }
+    } else {
+      payload = JSON.parse(opts.body || '{}');
+    }
     calls.push({ method, payload });
     let result = true;
     if (method === 'createChatInviteLink') {
       result = { invite_link: `https://t.me/+convite-unico-${++inviteN}`, member_limit: payload.member_limit };
     }
-    if (method === 'sendMessage') result = { message_id: calls.length };
+    if (method === 'sendMessage' || method === 'sendPhoto') result = { message_id: calls.length };
     return { ok: true, status: 200, json: async () => ({ ok: true, result }) };
   };
   return { calls, fetchImpl };
@@ -522,4 +531,98 @@ test('BTC ao sábado dispara TP (24/7)', async () => {
   pr.price = 91050;
   assert.equal((await vip.monitorTrades(new Date('2026-12-19T12:00:00Z'))).alerts, 1);
   assert.match(sends(bot).at(-1).payload.text, /TP1 atingido/);
+});
+
+// ---- Foto do gráfico real (abertura + fecho) ----
+function chartCandles(start = 2650, drift = 0.35) {
+  const cs = [];
+  let p = start;
+  const t0 = Date.UTC(2026, 11, 16, 8, 0);
+  for (let i = 0; i < 80; i++) {
+    const o = p;
+    p = o + drift + Math.sin(i / 4) * 0.4;
+    cs.push({ t: t0 + i * 900000, o, h: Math.max(o, p) + 0.5,
+              l: Math.min(o, p) - 0.5, c: p });
+  }
+  return cs;
+}
+const photos = (bot) => bot.calls.filter((c) => c.method === 'sendPhoto');
+
+test('foto do gráfico real na abertura e no fecho TP3, uma vez cada, com reply', async () => {
+  const priceRef = { price: 2650.5 };
+  const signal = { ...fakeSignal(), candles: chartCandles(),
+                   createdAt: new Date(Date.UTC(2026, 11, 16, 8, 0) + 55 * 900000).toISOString() };
+  const { vip, bot, q } = makeVipWithPrice(priceRef, {
+    getSignal: async () => signal,
+    getCandles: async () => ({ candles: chartCandles(2650, 0.45), source: 'Binance pública (XAUUSDT)' }),
+  });
+  const pub = await vip.publishDue(WED);
+  assert.equal(pub.posted, true);
+  assert.equal(pub.chartPosted, true);
+  assert.equal(photos(bot).length, 1);
+  const opening = photos(bot)[0].payload;
+  assert.equal(Number(opening.chat_id), Number(CHANNEL_ID));
+  assert.equal(Number(opening.reply_to_message_id), 1); // reply à operação
+  assert.match(opening.caption, /Gráfico real da operação/);
+  assert.match(opening.caption, /Entry <b>2650\.50<\/b>/);
+  assert.match(opening.caption, /Não é garantia de lucro/);
+  assert.equal(opening.photo.type, 'image/png');
+  assert.ok(opening.photo.size > 5000);
+  const pngHead = Buffer.from(await opening.photo.blob.arrayBuffer()).subarray(0, 8);
+  assert.deepEqual([...pngHead], [137, 80, 78, 71, 13, 10, 26, 10]);
+
+  priceRef.price = 2690; // salto para lá do TP3
+  assert.equal((await vip.monitorTrades(WED)).alerts, 5); // TP1+TP2+TP3+espera+foto
+  assert.equal(photos(bot).length, 2);
+  const closing = photos(bot)[1].payload;
+  assert.match(closing.caption, /Gráfico real do fecho \(✅ TP3\)/);
+  assert.match(closing.caption, /zona verde até ao TP3/);
+  assert.match(closing.caption, /Velas reais: Binance pública/);
+  assert.equal(Number(closing.reply_to_message_id), 1);
+  assert.equal((await q('SELECT chart_sent FROM telegram_vip_trades'))[0].chart_sent, 1);
+
+  // Reinício/monitor outra vez: foto do fecho não duplica.
+  assert.equal((await vip.monitorTrades(WED)).alerts, 0);
+  assert.equal(photos(bot).length, 2);
+});
+
+test('foto do fecho SL: fonte de velas falha, tenta no ciclo seguinte sem duplicar avisos', async () => {
+  const priceRef = { price: 2650.5 };
+  let candlesFail = false;
+  const { vip, bot, q } = makeVipWithPrice(priceRef, {
+    getCandles: async () => {
+      if (candlesFail) throw new Error('Fonte de mercado indisponível');
+      return { candles: chartCandles(), source: 'mock' };
+    },
+  });
+  await vip.publishDue(WED);
+  assert.equal(photos(bot).length, 1); // abertura
+
+  candlesFail = true;
+  priceRef.price = 2639; // SL
+  assert.equal((await vip.monitorTrades(WED)).alerts, 2); // SL + espera, sem foto
+  assert.equal(photos(bot).length, 1);
+  const row = (await q('SELECT status,chart_sent FROM telegram_vip_trades'))[0];
+  assert.equal(row.status, 'CLOSED');
+  assert.equal(row.chart_sent, 0);
+
+  candlesFail = false;
+  assert.equal((await vip.monitorTrades(WED)).alerts, 1); // só a foto
+  assert.equal(photos(bot).length, 2);
+  assert.match(photos(bot)[1].payload.caption, /Gráfico real do fecho \(🛑 SL\)/);
+  assert.match(photos(bot)[1].payload.caption, /zona vermelha/);
+  assert.equal((await vip.monitorTrades(WED)).alerts, 0);
+  assert.equal(photos(bot).length, 2);
+});
+
+test('TELEGRAM_VIP_CHART desligado: sem fotos, avisos iguais', async () => {
+  const priceRef = { price: 2650.5 };
+  const { vip, bot } = makeVipWithPrice(priceRef, {
+    chartEnabled: false,
+    getCandles: async () => ({ candles: chartCandles(), source: 'mock' }),
+  });
+  await vip.publishDue(WED);
+  priceRef.price = 2690;
+  assert.equal((await vip.monitorTrades(WED)).alerts, 4); // TP1+TP2+TP3+espera
+  assert.equal(photos(bot).length, 0);
 });

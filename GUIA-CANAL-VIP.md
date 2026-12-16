@@ -15,6 +15,15 @@ O que fica a funcionar:
   em resposta à mensagem da operação); se bater no **SL**, avisa também
   (**🛑 SL atingido**). No fim (TP3 ou SL) manda **⏳ À espera de novo sinal**.
   Cada aviso sai uma única vez, mesmo que o site reinicie.
+- **Foto do gráfico real de cada operação:** logo na abertura e depois do
+  fecho (TP3 ou SL), o bot manda no canal privado uma imagem do gráfico ao
+  vivo — velas verdes/vermelhas reais da mesma fonte pública, zona verde
+  (Entry→TP3), zona vermelha (Entry→SL) e linhas Entry/TP1/TP2/TP3/SL com
+  os preços marcados. É a foto para explicares às pessoas de onde veio o
+  resultado: no TP3 vês o preço atravessar a zona verde; no SL vês o preço
+  voltar à zona vermelha. A foto do fecho sai uma única vez; se a fonte de
+  velas falhar nesse momento, o bot tenta outra vez no minuto seguinte —
+  nunca manda gráfico inventado.
 - Quando aceitares um cliente VIP no painel Admin do site (depois de ele pagar),
   o site gera um **link de convite único** (só entra 1 pessoa, válido 7 dias).
   O link aparece no painel Admin para enviares ao cliente e também no dashboard dele.
@@ -56,8 +65,11 @@ entra no canal VIP e olha para o endereço da página — o número que começa 
 ## Passo 5 — Subir os ficheiros novos ao GitHub
 1. Descompacta o ZIP novo que te mandei.
 2. GitHub → repositório **Black-diamond** → **Upload files** → seleciona **todos**
-   os ficheiros → **Commit changes**. Os com o mesmo nome são substituídos;
-   contas, cores e o bot copiador ficam iguais.
+   os ficheiros soltos (não o ZIP fechado; é importante irem juntos
+   `telegram-vip.js`, `trade-chart.js` e `server.js`) → **Commit changes**.
+   Os com o mesmo nome são substituídos;
+   contas, cores e o bot copiador ficam iguais. Não é preciso nenhuma
+   variável nova no Render para as fotos do gráfico.
 3. Espera o Render acabar de atualizar e abre o site uma vez.
 
 ## Passo 6 — Testar
@@ -116,3 +128,7 @@ Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
 - O preço vigiado vem das fontes públicas gratuitas (Binance/Kraken, XAU via
   XAUUSDT/PAXGUSDT) e pode diferir ligeiramente do preço da corretora de
   cada pessoa — um TP pode ser avisado um pouco antes/depois do que ela vê.
+- A foto do gráfico usa as velas reais dessas mesmas fontes no momento da
+  abertura/fecho. Se a fonte estiver em baixo no fecho, a foto atrasa para
+  o ciclo seguinte em vez de sair com velas inventadas. Para desligar só
+  as fotos (sinais e avisos ficam), põe `TELEGRAM_VIP_CHART=0` no Render.

@@ -1,0 +1,100 @@
+// Testes da foto do gráfico real — PNG gerado no servidor, sem dependências.
+import test from 'node:test';
+import assert from 'node:assert';
+import zlib from 'node:zlib';
+import {
+  renderTradeChartPng, cleanCandles, normalizeTrade,
+  CHART_WIDTH, CHART_HEIGHT,
+} from './trade-chart.js';
+
+function sampleCandles(n = 80, start = 3606, drift = -0.3) {
+  const cs = [];
+  let p = start;
+  const t0 = Date.UTC(2026, 11, 16, 8, 0);
+  for (let i = 0; i < n; i++) {
+    const o = p;
+    p = o + drift + Math.sin(i / 4) * 1.2;
+    cs.push({ t: t0 + i * 900000, o, h: Math.max(o, p) + 0.8,
+              l: Math.min(o, p) - 0.8, c: p });
+  }
+  return cs;
+}
+
+const sellTrade = {
+  asset: 'XAUUSD', timeframe: '15m', direction: 'SELL',
+  entry: 3606.45, stop_loss: 3616.28, tp1: 3596.62, tp2: 3586.79, tp3: 3576.96,
+  created_at: new Date(Date.UTC(2026, 11, 16, 8, 0) + 55 * 900000).toISOString(),
+};
+
+function decodePngPixels(png) {
+  assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  let off = 8, width = 0, height = 0;
+  const idat = [];
+  while (off < png.length) {
+    const len = png.readUInt32BE(off);
+    const type = png.subarray(off + 4, off + 8).toString('ascii');
+    const data = png.subarray(off + 8, off + 8 + len);
+    if (type === 'IHDR') { width = data.readUInt32BE(0); height = data.readUInt32BE(4); }
+    if (type === 'IDAT') idat.push(data);
+    off += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = 1 + width * 3;
+  assert.equal(raw.length, height * stride);
+  const px = new Uint8Array(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    assert.equal(raw[y * stride], 0);
+    px.set(raw.subarray(y * stride + 1, (y + 1) * stride), y * width * 3);
+  }
+  return { width, height, px };
+}
+
+const hasColor = ({ px }, [r, g, b]) => {
+  for (let i = 0; i < px.length; i += 3) {
+    if (px[i] === r && px[i + 1] === g && px[i + 2] === b) return true;
+  }
+  return false;
+};
+
+test('PNG válido 1200x760 com velas verdes e vermelhas e zonas', () => {
+  const png = renderTradeChartPng({
+    trade: sellTrade, candles: sampleCandles(), outcome: 'SL',
+    currentPrice: 3616.37, source: 'Kraken pública (PAXGUSD)',
+  });
+  assert.ok(Buffer.isBuffer(png) && png.length > 5000);
+  const img = decodePngPixels(png);
+  assert.equal(img.width, CHART_WIDTH);
+  assert.equal(img.height, CHART_HEIGHT);
+  assert.ok(hasColor(img, [22, 199, 132]), 'velas/linhas verdes (TP)');
+  assert.ok(hasColor(img, [234, 57, 67]), 'velas/linhas vermelhas (SL)');
+  assert.ok(hasColor(img, [212, 175, 55]), 'dourado BLACK DIAMOND');
+});
+
+test('BUY e SELL, abertura e TP3 desenham sem erro e são determinísticos', () => {
+  const buy = { ...sellTrade, direction: 'BUY', entry: 2650.5, stop_loss: 2640.1,
+                tp1: 2660.9, tp2: 2671.3, tp3: 2681.7 };
+  const cs = sampleCandles(80, 2650, 0.35);
+  const a = renderTradeChartPng({ trade: buy, candles: cs, outcome: 'TP3', currentPrice: 2682 });
+  const b = renderTradeChartPng({ trade: buy, candles: cs, outcome: 'TP3', currentPrice: 2682 });
+  assert.ok(a.equals(b));
+  const open = renderTradeChartPng({ trade: sellTrade, candles: sampleCandles(), outcome: 'OPEN' });
+  assert.ok(open.length > 5000);
+  // Formato do sinal do site (stopLoss/takeProfitN) também é aceite.
+  const fromSignal = normalizeTrade({ asset: 'BTCUSD', timeframe: '1h', direction: 'BUY',
+    entry: 90000, stopLoss: 89000, takeProfit1: 91000, takeProfit2: 92000, takeProfit3: 93000 });
+  assert.equal(fromSignal.tp3, 93000);
+});
+
+test('sem velas reais válidas ou sem níveis, lança (nunca gráfico inventado)', () => {
+  assert.throws(() => renderTradeChartPng({ trade: sellTrade, candles: [] }),
+                /velas reais insuficientes/);
+  assert.throws(() => renderTradeChartPng({ trade: sellTrade, candles: sampleCandles(5) }),
+                /velas reais insuficientes/);
+  assert.throws(() => renderTradeChartPng({
+    trade: { ...sellTrade, tp3: null }, candles: sampleCandles(),
+  }), /níveis da operação em falta/);
+  // Velas inválidas são filtradas; as boas chegam.
+  const dirty = [...sampleCandles(20), { t: 1, o: NaN, h: 1, l: 1, c: 1 },
+                 { t: 2, o: 10, h: 5, l: 20, c: 10 }];
+  assert.equal(cleanCandles(dirty).length, 20);
+});

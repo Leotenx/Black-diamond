@@ -28,11 +28,21 @@
 //    operação original; TP3 ou SL fecham com "à espera de novo sinal".
 //    Estado persistente: reinícios não duplicam avisos. Fim de semana o
 //    ouro está fechado (não dispara com preço parado); BTC é 24/7.
+// 4) Foto do gráfico real: na abertura e depois do fecho (TP3 ou SL), o bot
+//    manda um PNG desenhado no servidor (trade-chart.js, sem dependências)
+//    com as velas verdes/vermelhas reais da mesma fonte pública, zona verde
+//    Entry→TP3, zona vermelha Entry→SL e linhas Entry/TP1/TP2/TP3/SL com
+//    preços — para explicar de onde veio o resultado. A foto do fecho é
+//    reclamada na BD antes de enviar (reinícios não duplicam); se a fonte
+//    de velas falhar, tenta outra vez no ciclo seguinte, nunca inventa
+//    velas. TELEGRAM_VIP_CHART=0 desliga só as fotos.
 
 // Rotação de ativos/timeframes (a mesma ordem de antes), repetida nos 15
 // horários do dia: 8 XAU/USD + 7 BTC/USD; 6× 15m, 6× 1h, 3× 4h. Os sinais
 // 4h do mesmo ativo ficam espaçados por 10 horas (XAU) ou são únicos (BTC),
 // para não caírem na mesma vela (sinal duplicado).
+import { renderTradeChartPng } from './trade-chart.js';
+
 const VIP_SLOT_PATTERN = [
   { asset: 'XAUUSD', timeframe: '15m' },
   { asset: 'BTCUSD', timeframe: '15m' },
@@ -245,6 +255,37 @@ export function formatWaitingAlert(trade, outcome) {
   ].join('\n');
 }
 
+// Legenda da foto do gráfico real (abertura e fecho). Curta, com os níveis
+// reais da operação e aviso de risco — nunca promessa de lucro.
+export function formatChartCaption(trade, outcome = 'OPEN', price = null, source = null) {
+  const entry = trade.entry;
+  const sl = trade.stop_loss ?? trade.stopLoss;
+  const tp1 = trade.tp1 ?? trade.takeProfit1;
+  const tp2 = trade.tp2 ?? trade.takeProfit2;
+  const tp3 = trade.tp3 ?? trade.takeProfit3;
+  const head = outcome === 'OPEN'
+    ? `📊 <b>Gráfico real da operação</b> — ${tradeRef(trade)}`
+    : `📊 <b>Gráfico real do fecho (${outcome === 'TP3' ? '✅ TP3' : '🛑 SL'})</b> — ${tradeRef(trade)}`;
+  const result = outcome === 'OPEN'
+    ? 'É deste gráfico que saem os níveis: zona verde Entry→TP3, zona vermelha Entry→SL.'
+    : outcome === 'TP3'
+      ? 'Resultado: o preço atravessou a zona verde até ao TP3. É daqui que vem o resultado.'
+      : 'Resultado: o preço voltou à zona vermelha e bateu no SL. Gestão de risco sempre.';
+  return [
+    head,
+    result,
+    `🎯 Entry <b>${fmtPrice(trade.asset, entry)}</b> · TP1 <b>${fmtPrice(trade.asset, tp1)}</b> · ` +
+    `TP2 <b>${fmtPrice(trade.asset, tp2)}</b> · TP3 <b>${fmtPrice(trade.asset, tp3)}</b> · ` +
+    `🛑 SL <b>${fmtPrice(trade.asset, sl)}</b>` +
+    (Number.isFinite(Number(price)) && price !== null
+      ? ` · Atual <b>${fmtPrice(trade.asset, price)}</b>` : ''),
+    source ? `Velas reais: ${esc(source)}` : '',
+    '⚠️ Análise educacional. Operar envolve risco e pode resultar em perda ' +
+    'de capital. Não é garantia de lucro.',
+    'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
+  ].filter(Boolean).join('\n').slice(0, 1024);
+}
+
 // Ouro (spot/forex) fecha ao fim de semana: sexta 17:00 Nova Iorque até
 // domingo 17:00 Nova Iorque. Nesse período não se dispara TP/SL com o
 // preço parado da fonte pública. BTC negoceia 24/7.
@@ -282,6 +323,9 @@ export function createTelegramVip(options = {}) {
     Number(env.TELEGRAM_VIP_MONITOR_SECONDS) || 60);
   const getSignal = options.getSignal;
   const getPrice = options.getPrice;
+  const getCandles = options.getCandles;
+  const chartEnabled = options.chartEnabled ??
+    !['0', 'off', 'false'].includes(String(env.TELEGRAM_VIP_CHART ?? '').trim().toLowerCase());
   const nowFn = options.now || (() => new Date());
 
   const token = String(options.token ?? env.TELEGRAM_BOT_TOKEN ?? '').trim();
@@ -313,21 +357,27 @@ export function createTelegramVip(options = {}) {
           status TEXT DEFAULT 'ACTIVE',
           tp1_hit INTEGER DEFAULT 0, tp2_hit INTEGER DEFAULT 0,
           tp3_hit INTEGER DEFAULT 0, sl_hit INTEGER DEFAULT 0,
-          close_notified INTEGER DEFAULT 0,
+          close_notified INTEGER DEFAULT 0, chart_sent INTEGER DEFAULT 0,
           created_at TEXT, updated_at TEXT, closed_at TEXT)`);
+        // BD antiga (sem chart_sent): operações já existentes ficam com 1
+        // para não receberem fotos atrasadas em massa; as novas são
+        // inseridas explicitamente com chart_sent=0 (foto do fecho por sair).
+        await q('ALTER TABLE telegram_vip_trades ADD COLUMN chart_sent INTEGER DEFAULT 1')
+          .catch(() => {});
       })().catch((e) => { tablesReady = null; throw e; });
     }
     return tablesReady;
   }
 
-  async function botCall(method, payload) {
+  async function botRequest(method, makeRequest) {
     for (let attempt = 0; ; attempt++) {
       let r, j;
       try {
+        const req = makeRequest();
         r = await fetchImpl(`${apiBase}/bot${token}/${method}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          headers: req.headers,
+          body: req.body,
           signal: AbortSignal.timeout(30000),
         });
         j = await r.json().catch(() => ({}));
@@ -347,6 +397,23 @@ export function createTelegramVip(options = {}) {
         `Bot API ${method} falhou (${code}): ${sanitize(j?.description || 'erro desconhecido')}`,
         { code, retryAfter });
     }
+  }
+
+  const botCall = (method, payload) => botRequest(method, () => ({
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }));
+
+  // sendPhoto por upload multipart (PNG gerado no servidor).
+  function botCallPhoto(fields, pngBuffer, filename) {
+    return botRequest('sendPhoto', () => {
+      const form = new FormData();
+      for (const [k, v] of Object.entries(fields)) {
+        if (v !== null && v !== undefined) form.append(k, String(v));
+      }
+      form.append('photo', new Blob([pngBuffer], { type: 'image/png' }), filename);
+      return { headers: undefined, body: form };
+    });
   }
 
   // Convite de uso único para um utilizador já aceite como VIP.
@@ -403,6 +470,38 @@ export function createTelegramVip(options = {}) {
     } catch (e) {
       return { ok: false, configured: true, error: sanitize(e.message) };
     }
+  }
+
+  // Foto do gráfico real da operação (abertura e fecho): velas reais da
+  // mesma fonte pública, PNG desenhado no servidor. Lança se a fonte de
+  // velas falhar — quem chama decide (abertura: regista e segue; fecho:
+  // liberta a reclamação e tenta no próximo ciclo). Sem velas reais,
+  // nenhuma foto sai (nunca gráfico inventado).
+  async function sendChartPhoto(trade, outcome, price = null, preset = null) {
+    if (!chartEnabled) return false;
+    let candles = preset?.candles || null;
+    let source = preset?.source || trade.source || null;
+    if (!candles) {
+      if (typeof getCandles !== 'function') return false;
+      const r = await getCandles(trade.asset, trade.timeframe);
+      candles = r?.candles || r;
+      source = r?.source || source;
+    }
+    const png = renderTradeChartPng({ trade, candles, outcome,
+                                      currentPrice: price, source });
+    const fields = {
+      chat_id: Number(channelId),
+      caption: formatChartCaption(trade, outcome, price, source),
+      parse_mode: 'HTML',
+    };
+    if (trade.message_id) {
+      fields.reply_to_message_id = Number(trade.message_id);
+      fields.allow_sending_without_reply = 'true';
+    }
+    await botCallPhoto(fields, png,
+      `black-diamond-${String(trade.asset).toLowerCase()}-${outcome.toLowerCase()}.png`);
+    log(`foto do gráfico real enviada (${outcome}): ${trade.asset} ${trade.timeframe} ${trade.direction} entry ${trade.entry}.`);
+    return true;
   }
 
   // Publica o sinal do horário atual, se houver e ainda não tiver sido
@@ -491,19 +590,41 @@ export function createTelegramVip(options = {}) {
       // falhar, o sinal já está publicado — regista e segue (sem duplicar).
       const levels = [signal.entry, signal.stopLoss, signal.takeProfit1,
                       signal.takeProfit2, signal.takeProfit3].map(Number);
+      let chartPosted = false;
       if (levels.every(Number.isFinite) && ['BUY', 'SELL'].includes(signal.direction)) {
         const nowIso = nowFn().toISOString();
+        const createdAt = signal.createdAt && Number.isFinite(Date.parse(signal.createdAt))
+          ? signal.createdAt : nowIso;
+        const trade = {
+          signal_id: signal.id, asset: signal.asset, timeframe: signal.timeframe,
+          direction: signal.direction, entry: levels[0], stop_loss: levels[1],
+          tp1: levels[2], tp2: levels[3], tp3: levels[4],
+          message_id: Number(sent?.message_id) || null,
+          created_at: createdAt, source: signal.source || null, chart_sent: 0,
+        };
+        let stored = true;
         await q(`INSERT INTO telegram_vip_trades(signal_id,day,slot,asset,timeframe,
-                   direction,entry,stop_loss,tp1,tp2,tp3,message_id,status,created_at,updated_at)
-                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                   direction,entry,stop_loss,tp1,tp2,tp3,message_id,status,chart_sent,created_at,updated_at)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(signal_id) DO NOTHING`,
                 [signal.id, slot.day, slot.index, signal.asset, signal.timeframe,
                  signal.direction, ...levels,
-                 Number(sent?.message_id) || null, 'ACTIVE', nowIso, nowIso])
-          .catch((e) => logError(`sinal publicado mas não guardei a operação p/ TP/SL: ${e.message}`));
+                 trade.message_id, 'ACTIVE', 0, createdAt, nowIso])
+          .catch((e) => { stored = false;
+            logError(`sinal publicado mas não guardei a operação p/ TP/SL: ${e.message}`); });
+        // Foto do gráfico real logo na abertura (best effort: se falhar, o
+        // sinal já está publicado e a foto do fecho continua a sair).
+        if (stored) {
+          try {
+            chartPosted = await sendChartPhoto(trade, 'OPEN', signal.entry,
+              { candles: signal.candles || null, source: signal.source || null });
+          } catch (e) {
+            logError(`foto do gráfico de abertura falhou (sinal publicado na mesma): ${e.message}`);
+          }
+        }
       }
       log(`sinal VIP ${slot.index + 1}/${VIP_SLOTS.length} publicado (${slot.asset} ${slot.timeframe}, ${slot.time}).`);
-      return { ok: true, posted: true, slot, signalId: signal.id };
+      return { ok: true, posted: true, chartPosted, slot, signalId: signal.id };
     } catch (e) {
       logError(`publicação VIP falhou (tento outra vez): ${e.message}`);
       return { ok: false, error: sanitize(e.message), retryAfter: e.retryAfter || 0, slot };
@@ -542,15 +663,50 @@ export function createTelegramVip(options = {}) {
     }
   }
 
-  async function closeTrade(trade, outcome) {
+  // Fecha a operação: mensagem "à espera de novo sinal forte" + foto do
+  // gráfico real do fecho, cada uma uma única vez (reclamadas na BD antes
+  // de enviar). Se a foto falhar (fonte de velas em baixo), a reclamação é
+  // libertada e o monitor tenta outra vez no ciclo seguinte — a operação
+  // já fechada com chart_sent=0 volta a ser apanhada. Devolve quantas
+  // mensagens saíram nesta chamada.
+  async function closeTrade(trade, outcome, price = null) {
+    let sent = 0;
     if (!Number(trade.close_notified)) {
       await claimAndSend(trade, 'close_notified', formatWaitingAlert(trade, outcome));
+      sent++;
     }
     const nowIso = nowFn().toISOString();
     await q("UPDATE telegram_vip_trades SET status='CLOSED', closed_at=?, updated_at=? WHERE signal_id=?",
             [nowIso, nowIso, trade.signal_id]);
     trade.status = 'CLOSED';
+    if (!Number(trade.chart_sent)) {
+      if (!chartEnabled || typeof getCandles !== 'function') {
+        await q('UPDATE telegram_vip_trades SET chart_sent=1, updated_at=? WHERE signal_id=?',
+                [nowIso, trade.signal_id]).catch(() => {});
+        trade.chart_sent = 1;
+      } else {
+        await q('UPDATE telegram_vip_trades SET chart_sent=1, updated_at=? WHERE signal_id=?',
+                [nowFn().toISOString(), trade.signal_id]);
+        try {
+          if (await sendChartPhoto(trade, outcome, price)) {
+            trade.chart_sent = 1;
+            sent++;
+          } else {
+            await q('UPDATE telegram_vip_trades SET chart_sent=0, updated_at=? WHERE signal_id=?',
+                    [nowFn().toISOString(), trade.signal_id]).catch(() => {});
+            trade.chart_sent = 0;
+          }
+        } catch (e) {
+          await q('UPDATE telegram_vip_trades SET chart_sent=0, updated_at=? WHERE signal_id=?',
+                  [nowFn().toISOString(), trade.signal_id]).catch(() => {});
+          trade.chart_sent = 0;
+          logError(`foto do gráfico de fecho falhou (${trade.asset} ${outcome}); ` +
+                   `tento outra vez no próximo ciclo: ${e.message}`);
+        }
+      }
+    }
     log(`operação VIP fechada (${outcome}): ${trade.asset} ${trade.direction} entry ${trade.entry}.`);
+    return sent;
   }
 
   // Vigia o preço real das operações VIP ativas e avisa TP1/TP2/TP3/SL,
@@ -564,13 +720,19 @@ export function createTelegramVip(options = {}) {
     let alerts = 0;
     try {
       await ensureTables();
+      // Ativas + fechadas com a foto do gráfico ainda por enviar (retry).
       const trades = await q(
-        "SELECT * FROM telegram_vip_trades WHERE status='ACTIVE' ORDER BY created_at");
+        `SELECT * FROM telegram_vip_trades
+          WHERE status='ACTIVE'
+             OR (status='CLOSED' AND COALESCE(chart_sent,0)=0
+                 AND (tp3_hit=1 OR sl_hit=1))
+          ORDER BY created_at`);
       if (!trades.length) return { ok: true, alerts: 0, active: 0 };
 
-      // Preço uma vez por ativo (mesmas fontes reais do site).
+      // Preço uma vez por ativo (mesmas fontes reais do site), só p/ ativas.
       const prices = {};
-      for (const asset of [...new Set(trades.map((t) => t.asset))]) {
+      for (const asset of [...new Set(trades.filter((t) => t.status === 'ACTIVE')
+                                            .map((t) => t.asset))]) {
         if (asset === 'XAUUSD' && !isGoldMarketOpen(at)) {
           prices[asset] = { closed: true };
           continue;
@@ -588,11 +750,16 @@ export function createTelegramVip(options = {}) {
 
       for (const trade of trades) {
         try {
+          // Fechada com foto do gráfico por enviar (fonte falhou antes):
+          // tenta outra vez, sem precisar de preço.
+          if (trade.status === 'CLOSED') {
+            alerts += await closeTrade(trade, Number(trade.tp3_hit) ? 'TP3' : 'SL');
+            continue;
+          }
           // Fecho já atingido mas mensagem final por enviar (reinício a
           // meio): envia o "à espera de novo sinal" sem precisar de preço.
           if (Number(trade.tp3_hit) || Number(trade.sl_hit)) {
-            await closeTrade(trade, Number(trade.tp3_hit) ? 'TP3' : 'SL');
-            alerts++;
+            alerts += await closeTrade(trade, Number(trade.tp3_hit) ? 'TP3' : 'SL');
             continue;
           }
           const info = prices[trade.asset];
@@ -604,8 +771,7 @@ export function createTelegramVip(options = {}) {
           if (hitSl) {
             await claimAndSend(trade, 'sl_hit', formatSlAlert(trade, price));
             alerts++;
-            await closeTrade(trade, 'SL');
-            alerts++;
+            alerts += await closeTrade(trade, 'SL', price);
             continue;
           }
           for (const level of [1, 2, 3]) {
@@ -617,8 +783,7 @@ export function createTelegramVip(options = {}) {
             alerts++;
             log(`TP${level} atingido: ${trade.asset} ${trade.direction} entry ${trade.entry} (preço ${price}).`);
             if (level === 3) {
-              await closeTrade(trade, 'TP3');
-              alerts++;
+              alerts += await closeTrade(trade, 'TP3', price);
             }
           }
         } catch (e) {
@@ -627,7 +792,8 @@ export function createTelegramVip(options = {}) {
           logError(`aviso TP/SL falhou (${trade.asset} ${trade.signal_id}): ${e.message}`);
         }
       }
-      return { ok: true, alerts, active: trades.length };
+      return { ok: true, alerts,
+               active: trades.filter((t) => t.status === 'ACTIVE').length };
     } catch (e) {
       logError(`monitorização TP/SL falhou (tento outra vez): ${e.message}`);
       return { ok: false, error: sanitize(e.message), retryAfter: e.retryAfter || 0, alerts };
@@ -655,7 +821,8 @@ export function createTelegramVip(options = {}) {
     log(`ativado: canal VIP privado ${channelId}, convites únicos na aceitação` +
         (publishEnabled ? `, até ${VIP_SLOTS.length} sinais/dia de hora a hora (${VIP_SLOTS[0].time}–${VIP_SLOTS.at(-1).time} ${timeZone}, só sinais fortes: confiança >= ${VIP_MIN_CONFIDENCE} + EMA/MACD/RSI/estrutura alinhados)`
                         : ' (publicação automática desligada por TELEGRAM_VIP_PUBLISH=0)') +
-        ` e avisos TP1/TP2/TP3/SL a cada ${checkSeconds}s.`);
+        `, avisos TP1/TP2/TP3/SL a cada ${checkSeconds}s` +
+        (chartEnabled ? ' e foto do gráfico real na abertura e no fecho.' : '.'));
     const loop = async () => {
       const summary = await publishDue().catch(() => ({}));
       const mon = await monitorTrades().catch(() => ({}));
@@ -680,7 +847,7 @@ export function createTelegramVip(options = {}) {
     enabled, channelId, publishEnabled,
     createInviteForUser, getInviteForUser, revokeInviteForUser,
     publishDue, monitorTrades, start, stop,
-    config: { enabled, channelId, publishEnabled, timeZone },
+    config: { enabled, channelId, publishEnabled, chartEnabled, timeZone },
   };
   return api;
 }

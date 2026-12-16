@@ -113,6 +113,16 @@ privado) no Render, o `telegram-vip.js`:
   "⏳ À espera de novo sinal". Estado persistente (reinícios não duplicam),
   fonte indisponível não dispara, ouro fechado ao fim de semana não dispara
   (BTC 24/7). Sem promessas de lucro; aviso de risco na abertura.
+- **foto do gráfico real** (`trade-chart.js`, PNG desenhado no servidor sem
+  dependências): na abertura e depois do fecho (TP3 ou SL) de cada operação,
+  o bot manda no canal privado a imagem das velas verdes/vermelhas reais da
+  mesma fonte pública, com zona verde Entry→TP3, zona vermelha Entry→SL,
+  linhas Entry/TP1/TP2/TP3/SL com preços, momento da entrada e legenda com
+  o resultado e aviso de risco — para explicar de onde veio o resultado.
+  A foto do fecho é reclamada na BD (`chart_sent`) antes de enviar, por isso
+  reinícios não duplicam; se a fonte de velas falhar no fecho, tenta outra
+  vez no ciclo seguinte (nunca gráfico inventado). `TELEGRAM_VIP_CHART=0`
+  desliga só as fotos.
 - o canal público continua só com FREE (copiador); os VIP nunca vão lá.
 - sem o ID do canal, fica desligado sem partir o site. O bot tem de ser admin
   do canal privado com publicar + convidar utilizadores.
