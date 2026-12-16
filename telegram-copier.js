@@ -85,21 +85,14 @@ const ALLOWED_TAGS = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del
   'code', 'pre', 'blockquote', 'tg-spoiler']);
 const BLOCK_TAGS = new Set(['p', 'div', 'li', 'ul', 'ol', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 
-function isSourceUrl(href, source) {
-  if (!href) return false;
-  const re = new RegExp(
-    `^(https?:\\/\\/)?(www\\.)?(t\\.me|telegram\\.me)\\/(s\\/)?${escapeRegExp(source)}(\\/|$|\\?)`, 'i');
-  return re.test(href.trim());
-}
-
 // Converte o HTML interno de tgme_widget_message_text para o subconjunto de
-// HTML que a Bot API aceita (parse_mode=HTML), preservando negrito, itálico,
-// código e links. Links para o canal de origem perdem o link (fica só o texto,
-// e se o texto for o próprio URL/menção, a limpeza a seguir remove-o).
+// HTML que a Bot API aceita (parse_mode=HTML), preservando negrito, itálico
+// e código. Links NUNCA são mantidos: a tag <a> cai (fica só o texto de
+// dentro, se for texto) e os URLs escritos no texto são removidos a seguir
+// por cleanTelegramHtml — nas mensagens copiadas fica só foto e texto.
 export function htmlToTelegramHtml(html, source = DEFAULT_SOURCE) {
   const tokens = String(html ?? '').split(/(<[^>]+>)/g);
   let out = '';
-  const anchorStack = []; // true = link mantido, false = link removido
   for (const tok of tokens) {
     if (!tok) continue;
     if (!tok.startsWith('<')) { out += escapeHtml(decodeEntities(tok)); continue; }
@@ -108,14 +101,7 @@ export function htmlToTelegramHtml(html, source = DEFAULT_SOURCE) {
     const closing = m[1] === '/';
     const name = m[2].toLowerCase();
     if (name === 'br') { if (!closing) out += '\n'; continue; }
-    if (name === 'a') {
-      if (closing) { if (anchorStack.pop()) out += '</a>'; continue; }
-      const href = getAttr(tok, 'href');
-      const keep = /^(https?:\/\/|tg:\/\/)/i.test(href) && !isSourceUrl(href, source);
-      anchorStack.push(keep);
-      if (keep) out += `<a href="${escapeHtml(href).replace(/"/g, '&quot;')}">`;
-      continue;
-    }
+    if (name === 'a') continue; // sem links: só o texto de dentro é que fica
     if (ALLOWED_TAGS.has(name)) { out += closing ? `</${name}>` : `<${name}>`; continue; }
     if (BLOCK_TAGS.has(name)) { out += '\n'; continue; }
     // restantes tags (span, tg-emoji, i.emoji tratado acima como <i>, etc.): só o texto
@@ -123,27 +109,65 @@ export function htmlToTelegramHtml(html, source = DEFAULT_SOURCE) {
   return out;
 }
 
-// Remove referências ao canal de origem e linhas "Forwarded from ...".
+// Todos os links escritos no texto: http(s)://..., tg://..., www....,
+// t.me/... e telegram.me/... (com ou sem protocolo/www), e ainda domínios
+// "nus" com TLD comum (ex.: exemplo.com/promo), que o Telegram também
+// transformaria em link clicável. O lookbehind evita apanhar o domínio de
+// um email (user@exemplo.com fica como está).
+const LINK_RE =
+  /(?:\bhttps?:\/\/|\btg:\/\/|\bwww\.|\b(?:t\.me|telegram\.me)\/)[^\s<>"']+|(?<![\w@.-])(?:[a-z0-9-]+\.)+(?:com|net|org|io|me|pt|eu|co|app|site|online|xyz|info|biz|tv|gg|link)(?:\/[^\s<>"']*)?/gi;
+
+// Remove TODOS os links, referências ao canal de origem e linhas
+// "Forwarded from ...": nas mensagens copiadas fica só foto e texto.
 // Menções a @joaoten passam a @leotenx (o contacto do dono), em qualquer
 // combinação de maiúsculas/minúsculas e só como palavra inteira —
-// @joaotenx, por exemplo, fica como está. Links t.me/joaoten também são
-// reescritos para t.me/leotenx. A substituição é feita ANTES da remoção da
-// origem, para o @leotenx resultante nunca ser apagado por essa limpeza.
+// @joaotenx, por exemplo, fica como está. A menção @leotenx pode ficar,
+// mas links t.me/leotenx (ou t.me/joaoten) são URLs e saem como os outros.
+// Texto descritivo dentro de um <a> (ex.: "Clica aqui") fica, sem o link;
+// se o texto do <a> for o próprio URL, sai com ele.
 export function cleanTelegramHtml(html, source = DEFAULT_SOURCE) {
   const esc = escapeRegExp(source);
   let out = String(html ?? '');
   out = out.replace(/@joaoten\b/gi, '@leotenx');
-  out = out.replace(/((?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me)\/)joaoten\b/gi, '$1leotenx');
   out = out.replace(
     /(^|\n)[ \t]*(Forwarded from|Reencaminhado de|Encaminhado de|Переслано от)[^\n]*/gi, '$1');
-  out = out.replace(new RegExp(
-    `(?:https?:\\/\\/)?(?:www\\.)?(?:t\\.me|telegram\\.me)\\/(?:s\\/)?${esc}(?:\\/\\d+)?\\/?`, 'gi'), '');
+  // âncoras: cai a tag (e o href), fica o texto de dentro
+  out = out.replace(/<\/?a\b[^>]*>/gi, '');
+  // URLs escritos no texto; pontuação final da frase e parênteses de fecho
+  // sem abertura correspondente não fazem parte do URL e são preservados
+  // (a limpeza de espaços/parênteses vazios a seguir trata do resto)
+  out = out.replace(LINK_RE, (match) => {
+    let url = match;
+    let suffix = '';
+    while (url && /[.,;:!?…»]$/.test(url)) {
+      suffix = url.at(-1) + suffix;
+      url = url.slice(0, -1);
+    }
+    for (const [open, close] of [['(', ')'], ['[', ']'], ['{', '}']]) {
+      while (url.endsWith(close) &&
+             url.split(close).length > url.split(open).length) {
+        suffix = close + suffix;
+        url = url.slice(0, -1);
+      }
+    }
+    return suffix;
+  });
   out = out.replace(new RegExp(`@${esc}\\b`, 'gi'), '');
-  // tags vazias que possam ter ficado (ex.: link cujo texto era o URL removido)
+  // tags vazias que possam ter ficado (ex.: <b> cujo texto era o URL removido)
   for (let i = 0; i < 3; i++) {
-    out = out.replace(/<(a|b|strong|i|em|u|s|code|tg-spoiler)(\s[^>]*)?>\s*<\/\1>/gi, '');
+    out = out.replace(
+      /<(a|b|strong|i|em|u|s|strike|del|code|pre|blockquote|tg-spoiler)(\s[^>]*)?>\s*<\/\1>/gi, '');
   }
-  out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+  // limpar o rasto dos links removidos sem partir a formatação restante:
+  // parênteses vazios, espaços antes de pontuação, pontuação repetida,
+  // espaços duplos e linhas vazias a mais
+  out = out.replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, '');
+  out = out.replace(/[ \t]+([.,;:!?…])/g, '$1');
+  out = out.replace(/([,;])(?:[ \t]*\1)+/g, '$1');
+  out = out.replace(/[ \t]{2,}/g, ' ');
+  out = out.replace(/[ \t]+(<\/)/g, '$1');
+  out = out.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n');
   return out.trim();
 }
 
@@ -420,8 +444,9 @@ export function createTelegramCopier(options = {}) {
   }
 
   // sendPhoto/sendVideo/sendDocument/sendAudio/sendVoice com legenda.
-  // Se o Telegram não conseguir buscar o ficheiro pelo URL, cai para mensagem
-  // de texto com o link, para o post não ficar bloqueado para sempre.
+  // Se o Telegram não conseguir buscar o ficheiro pelo URL, NUNCA se publica
+  // o link do ficheiro (foto é foto, não link): com legenda, envia só o
+  // texto; sem legenda, o post é saltado e fica registado no log.
   async function sendSingleMedia(item, captionHtml) {
     const method = { photo: 'sendPhoto', video: 'sendVideo', document: 'sendDocument',
                      audio: 'sendAudio', voice: 'sendVoice' }[item.type];
@@ -437,10 +462,15 @@ export function createTelegramCopier(options = {}) {
       return await sendHtml(method, payload, plain);
     } catch (e) {
       if (e.code === 400 && MEDIA_FETCH_ERROR.test(e.message)) {
-        logError(`não consegui copiar o ficheiro ${item.type} pelo URL; ` +
-                 'a enviar o texto com o link do ficheiro.');
-        const text = [captionHtml, escapeHtml(item.url)].filter(Boolean).join('\n');
-        return sendTextMessage(text);
+        if (captionHtml) {
+          logError(`não consegui copiar o ficheiro ${item.type} pelo URL; ` +
+                   'a enviar só o texto, sem link.');
+          return sendTextMessage(captionHtml);
+        }
+        const err = new Error(`não consegui copiar o ficheiro ${item.type} pelo URL ` +
+          'e não há texto; a saltar sem publicar link.');
+        err.code = 'UNSUPPORTED';
+        throw err;
       }
       throw e;
     }

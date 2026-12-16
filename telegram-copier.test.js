@@ -45,7 +45,7 @@ const paginaHistorico = `<html><body>${postTexto}${postFoto}${postAlbum}${postRe
 
 const postNovoFoto = msg(6,
   photoWrap(6, 'https://cdn4.telesco.pe/file/foto6.jpg') +
-  textDiv('<b>SELL XAUUSD</b> agora<br/>Canal: https://t.me/eliteroombyten @eliteroombyten<br/>Suporte @Joaoten'));
+  textDiv('<b>SELL XAUUSD</b> agora<br/>Canal: https://t.me/eliteroombyten @eliteroombyten<br/>Entra: https://exemplo.com/vip www.exemplo.com<br/>Suporte @Joaoten'));
 const postNovoAlbum = msg(7, `
   <div class="tgme_widget_message_grouped_wrap js-message_grouped_wrap">
    <div class="tgme_widget_message_grouped">
@@ -112,10 +112,11 @@ test('parser: texto, foto+legenda, álbum agrupado e reencaminhado', () => {
   assert.match(posts[3].textHtml, /BTCUSD SELL 97000/);
 });
 
-test('limpeza remove só a origem, mantém o resto', () => {
+test('limpeza remove a origem e os links, mantém o resto', () => {
   const out = cleanTelegramHtml(
     'Olá @eliteroombyten vê https://t.me/eliteroombyten/42 e fala com @leotenx', SRC);
   assert.ok(!out.includes('eliteroombyten'));
+  assert.ok(!/https?:|t\.me/i.test(out), 'sem links');
   assert.ok(out.includes('@leotenx'));
   assert.equal(normalizeSourceChannel('https://t.me/eliteroombyten'), 'eliteroombyten');
   assert.equal(normalizeTargetChannel('Tenxinvestpublic'), '@Tenxinvestpublic');
@@ -123,20 +124,49 @@ test('limpeza remove só a origem, mantém o resto', () => {
   assert.equal(pollSecondsFromEnv(undefined), 60);
 });
 
-test('@joaoten passa a @leotenx: maiúsculas, palavra inteira e links', () => {
+test('@joaoten passa a @leotenx: maiúsculas e palavra inteira; links saem', () => {
   const out = cleanTelegramHtml(
     'Fala com @joaoten, @Joaoten ou @JOAOTEN. Link: https://t.me/joaoten ' +
     'e <a href="https://t.me/Joaoten">@joaoten</a>. ' +
     'Não mexer: @joaotenx nem joaoten sem @. Origem: @eliteroombyten', SRC);
   assert.ok(!/@joaoten\b/i.test(out), 'nenhuma menção a @joaoten sobra');
   assert.equal((out.match(/@leotenx\b/g) || []).length, 4, 'três menções + texto do link');
-  assert.ok(out.includes('https://t.me/leotenx'), 'link reescrito');
-  assert.ok(out.includes('href="https://t.me/leotenx"'), 'href reescrito');
+  assert.ok(!/https?:|t\.me|telegram\.me|<a\b|href=/i.test(out),
+    'links t.me/joaoten e href removidos, fica só a menção @leotenx');
   assert.ok(out.includes('@joaotenx'), 'palavra maior não é substituída');
   assert.ok(out.includes('joaoten sem @'), 'sem @ não é substituído');
   assert.ok(!out.includes('eliteroombyten'), 'origem continua a ser removida');
   // o @leotenx substituído sobrevive à limpeza da origem
   assert.equal(cleanTelegramHtml('@joaoten @eliteroombyten', SRC), '@leotenx');
+});
+
+test('remove todos os links: http(s), www, t.me, telegram.me e âncoras', () => {
+  const out = cleanTelegramHtml(
+    '<b>Sinal</b> vê https://exemplo.com/x?y=1 e http://foo.pt/a, ' +
+    'www.exemplo.com/promo, t.me/algumcanal, telegram.me/outro, ' +
+    'https://t.me/leotenx e exemplo.com/vip, fala com @joaoten\n\n\n' +
+    '<a href="https://exemplo.org">Texto do botão</a> e ' +
+    '<a href="https://t.me/joaoten">@joaoten</a>\n' +
+    'Link: (https://exemplo.com).', SRC);
+  assert.ok(!/https?:|www\.|t\.me|telegram\.me|exemplo\.(com|org|pt)|<a\b|href=/i.test(out),
+    'nenhum URL nem âncora sobra');
+  assert.match(out, /<b>Sinal<\/b>/, 'formatação preservada');
+  assert.ok(out.includes('Texto do botão'), 'texto descritivo do link fica, sem link');
+  assert.equal((out.match(/@leotenx\b/g) || []).length, 2, 'menções ficam');
+  assert.ok(!/\n{3,}/.test(out), 'sem linhas vazias a mais');
+  assert.ok(!/[ \t]{2,}/.test(out), 'sem espaços duplos');
+  // linha só com link desaparece sem deixar buraco
+  assert.equal(
+    cleanTelegramHtml('Foto 👇\nhttps://exemplo.com/x\n\nTexto @joaoten', SRC),
+    'Foto 👇\n\nTexto @leotenx');
+  // parênteses e pontuação da frase ficam limpos
+  assert.equal(
+    cleanTelegramHtml('Vê (https://exemplo.com/x). Depois @joaoten', SRC),
+    'Vê. Depois @leotenx');
+  // email não é partido
+  assert.equal(
+    cleanTelegramHtml('Email: suporte@exemplo.com', SRC),
+    'Email: suporte@exemplo.com');
 });
 
 test('primeira ativação não copia histórico; posts novos copiam uma vez só', async () => {
@@ -157,6 +187,8 @@ test('primeira ativação não copia histórico; posts novos copiam uma vez só'
   assert.equal(calls[0].payload.photo, 'https://cdn4.telesco.pe/file/foto6.jpg');
   assert.match(calls[0].payload.caption, /<b>SELL XAUUSD<\/b>/);
   assert.ok(!calls[0].payload.caption.includes('eliteroombyten'));
+  assert.ok(!/https?:|www\.|t\.me|exemplo\.com/i.test(calls[0].payload.caption),
+    'legenda sem links nenhuns (a foto vai como foto, não como link)');
   assert.ok(calls[0].payload.caption.includes('@leotenx'), '@Joaoten substituído por @leotenx');
   assert.ok(!/joaoten/i.test(calls[0].payload.caption));
 
@@ -216,6 +248,39 @@ test('álbum recusado cai para fotos individuais sem duplicar', async () => {
   assert.deepEqual(calls.map((c) => c.method),
     ['sendPhoto', 'sendMediaGroup', 'sendPhoto', 'sendPhoto', 'sendMessage']);
   assert.equal(calls[2].payload.caption, 'Dois gráficos, uma ideia');
+});
+
+test('foto que o Telegram não busca nunca vira link', async () => {
+  const botResponder = (method) => method === 'sendPhoto'
+    ? { ok: false, status: 400, headers: { get: () => null },
+        json: async () => ({ ok: false, error_code: 400,
+          description: 'Bad Request: failed to get HTTP URL content' }),
+        text: async () => '' }
+    : null;
+
+  // com legenda: envia só o texto (também já sem links)
+  const a = makeCopier({ pagina: paginaHistorico, botResponder });
+  await a.copier.runOnce();
+  a.setPagina(paginaHistorico.replace('</body>',
+    msg(6, photoWrap(6, 'https://cdn4.telesco.pe/file/foto6.jpg') +
+      textDiv('Sinal novo https://exemplo.com/vip')) + '</body>'));
+  const ra = await a.copier.runOnce();
+  assert.equal(ra.copied, 1);
+  assert.deepEqual(a.calls.map((c) => c.method), ['sendPhoto', 'sendMessage']);
+  assert.equal(a.calls[1].payload.text, 'Sinal novo');
+  assert.ok(!/https?:|telesco|exemplo\.com/i.test(a.calls[1].payload.text),
+    'sem link do ficheiro nem da legenda');
+
+  // sem legenda: salta o post, não publica link nenhum
+  const b = makeCopier({ pagina: paginaHistorico, botResponder });
+  await b.copier.runOnce();
+  b.setPagina(paginaHistorico.replace('</body>',
+    msg(6, photoWrap(6, 'https://cdn4.telesco.pe/file/foto6.jpg')) + '</body>'));
+  const rb = await b.copier.runOnce();
+  assert.equal(rb.copied, 0);
+  assert.equal(rb.skipped, 1);
+  assert.deepEqual(b.calls.map((c) => c.method), ['sendPhoto'],
+    'nenhuma mensagem com link foi enviada');
 });
 
 test('sem token fica desligado e não faz pedidos', async () => {

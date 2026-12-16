@@ -38,9 +38,12 @@ Ver `.env.example`. Nunca ponhas tokens/chaves no código nem no GitHub.
 O `telegram-copier.js` republica automaticamente os posts **novos** do canal
 público de origem (`t.me/eliteroombyten`, com autorização do dono) no canal
 `t.me/Tenxinvestpublic`, como mensagens novas do bot `@BLACKDIAMONDSSINAISBOTBOT`
-(sem “reencaminhado de”, e sem links/menções ao canal de origem).
+(sem “reencaminhado de” e **sem links nenhuns** — URLs `http(s)://`,
+`www.…`, `t.me/…` e `telegram.me/…` são removidos do texto/legenda;
+fica só foto e texto).
 Menções a `@joaoten` nas mensagens copiadas são substituídas por `@leotenx`
-(case-insensitive, palavra inteira; links `t.me/joaoten` também).
+(case-insensitive, palavra inteira; a menção fica, links `t.me/joaoten`
+ou `t.me/leotenx` saem como os outros).
 
 - Corre **dentro do mesmo serviço Render** (sem worker separado), a verificar a
   página pública `https://t.me/s/eliteroombyten` a cada 60s
@@ -53,7 +56,7 @@ Menções a `@joaoten` nas mensagens copiadas são substituídas por `@leotenx`
   cada post é copiado uma vez só, mesmo após reinícios. Na **primeira ativação
   o histórico não é copiado** — os posts visíveis são marcados como vistos e só
   os novos a partir daí são republicados.
-- Copia texto (com negrito/itálico/links), fotos com legenda, álbuns
+- Copia texto (com negrito/itálico, sem links), fotos com legenda, álbuns
   (`sendMediaGroup`) e vídeos/documentos/áudio quando a página pública expõe
   URL direta. Erros de rede/API não derrubam o site; tenta outra vez no ciclo
   seguinte, respeitando o `retry_after` do Telegram (429).
