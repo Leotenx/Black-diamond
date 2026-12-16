@@ -8,8 +8,11 @@
 //    convite de uso único (createChatInviteLink, member_limit=1) para o
 //    canal privado e guarda-o associado ao utilizador (dashboard + admin).
 //    Sem aceitação/pagamento confirmado, nenhum link é gerado.
-// 2) Sinais VIP automáticos: até 15/dia, de hora a hora das 08:00 às
-//    22:00 (Europe/Lisbon), gerados pelo motor do site a partir de dados
+// 2) Sinais VIP automáticos: até 15/dia NO TOTAL, de hora a hora 24h
+//    (Europe/Lisbon) — BTC decorre 24h (também 23:00–07:00 e fim de
+//    semana); ouro só 08:00–22:00 em dias úteis com o mercado aberto
+//    (horário do ouro com mercado fechado passa a BTC). Gerados pelo
+//    motor do site a partir de dados
 //    reais, mas só nos momentos certos (filtro moderado, ver
 //    assessVipMoment): confiança >= 65, tendência EMA alinhada, MACD ou
 //    estrutura a favor e RSI sem extremo. Os fracos óbvios ficam retidos
@@ -36,10 +39,10 @@
 //    de velas falhar, tenta outra vez no ciclo seguinte, nunca inventa
 //    velas. TELEGRAM_VIP_CHART=0 desliga só as fotos.
 
-// Rotação de ativos/timeframes (a mesma ordem de antes), repetida nos 15
-// horários do dia: 8 XAU/USD + 7 BTC/USD; 6× 15m, 6× 1h, 3× 4h. Os sinais
-// 4h do mesmo ativo ficam espaçados por 10 horas (XAU) ou são únicos (BTC),
-// para não caírem na mesma vela (sinal duplicado).
+// Rotação diurna de ativos/timeframes (a mesma ordem de antes), repetida
+// nos 15 horários 08:00–22:00: 8 XAU/USD + 7 BTC/USD; 6× 15m, 6× 1h,
+// 3× 4h. À noite (23:00–07:00) só BTC/USD. Os sinais 4h do mesmo ativo
+// ficam espaçados, para não caírem na mesma vela (sinal duplicado).
 import { renderTradeChartPng } from './trade-chart.js';
 
 const VIP_SLOT_PATTERN = [
@@ -54,13 +57,33 @@ const VIP_SLOT_PATTERN = [
   { asset: 'XAUUSD', timeframe: '1h' },
   { asset: 'BTCUSD', timeframe: '1h' },
 ];
-// 15 slots/dia: 08:00, 09:00, ..., 22:00 (Europe/Lisbon).
-export const VIP_SLOTS = Array.from({ length: 15 }, (_, i) => {
-  const minutes = 8 * 60 + i * 60;
-  const time = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:` +
-    `${String(minutes % 60).padStart(2, '0')}`;
-  return { time, ...VIP_SLOT_PATTERN[i % VIP_SLOT_PATTERN.length] };
-});
+// Limite honesto da oferta: até 15 sinais VIP publicados por dia no
+// total (dia Europe/Lisbon), mesmo com tentativas de hora a hora 24h.
+export const VIP_DAILY_LIMIT = 15;
+// Slots de hora a hora 24h (Europe/Lisbon): 08:00–22:00 rotação
+// XAU/BTC (índices 0–14, os mesmos de antes p/ a BD não duplicar o dia
+// do deploy) + 23:00–07:00 só BTC (índices 15–23). Publicar continua
+// limitado a VIP_DAILY_LIMIT/dia e ao filtro "momentos certos".
+const VIP_NIGHT_PATTERN = [
+  { asset: 'BTCUSD', timeframe: '15m' }, // 23:00
+  { asset: 'BTCUSD', timeframe: '1h' },  // 00:00
+  { asset: 'BTCUSD', timeframe: '15m' }, // 01:00
+  { asset: 'BTCUSD', timeframe: '1h' },  // 02:00
+  { asset: 'BTCUSD', timeframe: '15m' }, // 03:00
+  { asset: 'BTCUSD', timeframe: '4h' },  // 04:00
+  { asset: 'BTCUSD', timeframe: '15m' }, // 05:00
+  { asset: 'BTCUSD', timeframe: '1h' },  // 06:00
+  { asset: 'BTCUSD', timeframe: '15m' }, // 07:00
+];
+export const VIP_SLOTS = [
+  ...Array.from({ length: 15 }, (_, i) => ({
+    time: `${String(8 + i).padStart(2, '0')}:00`,
+    ...VIP_SLOT_PATTERN[i % VIP_SLOT_PATTERN.length],
+  })),
+  ...VIP_NIGHT_PATTERN.map((slot, i) => ({
+    time: `${String((23 + i) % 24).padStart(2, '0')}:00`, ...slot,
+  })),
+];
 // Janela de retry de cada horário: 55 min (< espaçamento de 60 min), para
 // nunca sobrepor o horário seguinte nem criar rajadas de sinais atrasados.
 export const SLOT_WINDOW_MINUTES = 55;
@@ -77,23 +100,27 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
 // Data/hora no fuso configurado (Europe/Lisbon por defeito).
 export function zonedParts(date, timeZone = 'Europe/Lisbon') {
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hour12: false,
+    timeZone, weekday: 'short', year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   }).formatToParts(date);
   const get = (t) => parts.find((p) => p.type === t)?.value;
   const hour = Number(get('hour')) % 24;
   return {
     day: `${get('year')}-${get('month')}-${get('day')}`,
+    weekday: get('weekday'),
     minutes: hour * 60 + Number(get('minute')),
   };
 }
 
 // Horário VIP "atual": o slot já começado, se ainda estiver dentro da
-// janela de 55 min. Fora disso (madrugada, pausa de 5 min antes do slot
-// seguinte, ou slot perdido enquanto o Render dormia) devolve null —
-// não há rajadas de sinais atrasados.
+// janela de 55 min. Fora disso (pausa de 5 min antes do slot seguinte,
+// ou slot perdido enquanto o Render dormia) devolve null — não há
+// rajadas de sinais atrasados. BTC decorre 24h; ouro só 08:00–22:00 em
+// dias úteis com o mercado aberto — horário do ouro com o mercado
+// fechado (fim de semana, sexta depois do fecho) passa a BTC, mesmo
+// timeframe, em vez de publicar ouro com preço parado.
 export function vipSlotFor(date, timeZone = 'Europe/Lisbon') {
-  const { day, minutes } = zonedParts(date, timeZone);
+  const { day, weekday, minutes } = zonedParts(date, timeZone);
   let found = null;
   VIP_SLOTS.forEach((slot, index) => {
     const [h, m] = slot.time.split(':').map(Number);
@@ -102,6 +129,10 @@ export function vipSlotFor(date, timeZone = 'Europe/Lisbon') {
       found = { day, index, ...slot };
     }
   });
+  if (found && found.asset === 'XAUUSD' &&
+      (weekday === 'Sat' || weekday === 'Sun' || !isGoldMarketOpen(date))) {
+    found = { ...found, asset: 'BTCUSD', goldClosed: true };
+  }
   return found;
 }
 
@@ -172,7 +203,7 @@ export function formatVipSignal(signal, slot) {
   const dir = signal.direction === 'BUY' ? '🟢 BUY' : '🔴 SELL';
   const reasons = (signal.reasons || []).slice(0, 6).map((r) => `• ${esc(r)}`).join('\n');
   return [
-    `💎 <b>BLACK DIAMOND VIP</b> · ${esc(slot?.time || '')} · sinal ${(slot?.index ?? 0) + 1}/${VIP_SLOTS.length}`,
+    `💎 <b>BLACK DIAMOND VIP</b> · ${esc(slot?.time || '')} · sinal ${slot?.signalNumber ?? Math.min((slot?.index ?? 0) + 1, VIP_DAILY_LIMIT)}/${VIP_DAILY_LIMIT}`,
     `<b>${pair} · ${esc(signal.timeframe)}</b>`,
     `${dir} · Confidence score técnico: <b>${esc(signal.confidenceScore)}/100</b>`,
     '💎 Momento certo: tendência e indicadores alinhados — sem abrir muitas.',
@@ -503,6 +534,16 @@ export function createTelegramVip(options = {}) {
         [slot.day, slot.index]);
       if (existing.length) return { ok: true, skipped: 'already-posted', slot };
 
+      // Limite do dia: até 15 publicados no total, mesmo com BTC 24h.
+      const postedToday = await q(
+        "SELECT COUNT(*) AS n FROM telegram_vip_posts WHERE day=? AND status='POSTED'",
+        [slot.day]);
+      const postedCount = Number(postedToday[0]?.n) || 0;
+      if (postedCount >= VIP_DAILY_LIMIT) {
+        return { ok: true, skipped: 'daily-limit', slot };
+      }
+      slot.signalNumber = postedCount + 1;
+
       let signal;
       try {
         signal = await getSignal(slot.asset, slot.timeframe);
@@ -526,10 +567,11 @@ export function createTelegramVip(options = {}) {
         return { ok: true, skipped: 'not-right-moment', slot, reasons: moment.reasons };
       }
 
-      // O mesmo sinal (mesma vela) não se repete no mesmo dia.
+      // O mesmo sinal (mesma vela) não se repete — nem a passar a
+      // meia-noite com o BTC 24h.
       const sameSignal = await q(
-        'SELECT slot FROM telegram_vip_posts WHERE day=? AND signal_id=? AND status=?',
-        [slot.day, signal.id, 'POSTED']);
+        'SELECT slot FROM telegram_vip_posts WHERE signal_id=? AND status=?',
+        [signal.id, 'POSTED']);
       if (sameSignal.length) {
         await q('INSERT INTO telegram_vip_posts(day,slot,signal_id,status,posted_at) VALUES(?,?,?,?,?) ' +
                 'ON CONFLICT(day,slot) DO NOTHING',
@@ -594,7 +636,7 @@ export function createTelegramVip(options = {}) {
           }
         }
       }
-      log(`sinal VIP ${slot.index + 1}/${VIP_SLOTS.length} publicado no momento certo (${slot.asset} ${slot.timeframe}, ${slot.time}, confiança ${signal.confidenceScore}).`);
+      log(`sinal VIP ${slot.signalNumber}/${VIP_DAILY_LIMIT} publicado no momento certo (${slot.asset} ${slot.timeframe}, ${slot.time}, confiança ${signal.confidenceScore}).`);
       return { ok: true, posted: true, chartPosted, slot, signalId: signal.id };
     } catch (e) {
       logError(`publicação VIP falhou (tento outra vez): ${e.message}`);
@@ -790,7 +832,7 @@ export function createTelegramVip(options = {}) {
     }
     stopped = false;
     log(`ativado: canal VIP privado ${channelId}, convites únicos na aceitação` +
-        (publishEnabled ? `, até ${VIP_SLOTS.length} sinais/dia só nos momentos certos, de hora a hora (${VIP_SLOTS[0].time}–${VIP_SLOTS.at(-1).time} ${timeZone})`
+        (publishEnabled ? `, até ${VIP_DAILY_LIMIT} sinais/dia no total só nos momentos certos, de hora a hora 24h (BTC 24h; ouro 08:00–22:00 dias úteis, ${timeZone})`
                         : ' (publicação automática desligada por TELEGRAM_VIP_PUBLISH=0)') +
         `, avisos TP1/TP2/TP3/SL a cada ${checkSeconds}s` +
         (chartEnabled ? ' e foto do gráfico real na abertura e no fecho.' : '.'));

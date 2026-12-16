@@ -3,8 +3,11 @@
 O que fica a funcionar:
 - **Canal público** Tenxinvestpublic continua só com FREE (o bot copiador, como já está).
 - **Canal privado BLACK DIAMOND VIP** recebe automaticamente **até 15 sinais
-  VIP por dia** (XAU/USD e BTC/USD, com Entry, Stop Loss, TP1/TP2/TP3 e
-  razões técnicas), de hora a hora das 08:00 às 22:00, **só nos momentos
+  VIP por dia no total** (XAU/USD e BTC/USD, com Entry, Stop Loss,
+  TP1/TP2/TP3 e razões técnicas), de hora a hora **24h**: o **BTC decorre
+  24h** (também à noite 23:00–07:00 e ao fim de semana) e o **ouro só das
+  08:00 às 22:00 em dias úteis** (fim de semana o ouro está fechado e
+  esses horários passam a BTC), **só nos momentos
   certos, sem abrir muitas**: confiança ≥ 65, tendência EMA alinhada, MACD
   ou estrutura a favor e RSI sem extremo. Horário sem momento certo fica
   sem sinal — num dia normal espera-se algo como 5–10, depende do mercado.
@@ -70,7 +73,8 @@ entra no canal VIP e olha para o endereço da página — o número que começa 
 1. Descompacta o ZIP novo que te mandei.
 2. GitHub → repositório **Black-diamond** → **Upload files** → seleciona **todos**
    os ficheiros soltos (não o ZIP fechado; é importante irem juntos
-   `indicators.js` — é onde está o SL mais longe —, `telegram-vip.js`,
+   `indicators.js` — é onde está o SL mais longe —, `telegram-vip.js`
+   — é onde está o BTC 24h —,
    `trade-chart.js` e `server.js`) → **Commit changes**.
    Os com o mesmo nome são substituídos;
    contas, cores e o bot copiador ficam iguais. Não é preciso nenhuma
@@ -86,7 +90,8 @@ entra no canal VIP e olha para o endereço da página — o número que começa 
 3. Os sinais VIP caem no canal privado **de hora a hora** nestes horários
    (hora de Lisboa), e os avisos de TP1/TP2/TP3/SL aparecem sozinhos quando
    o preço lá chegar:
-   **08:00 · 09:00 · 10:00 · 11:00 · 12:00 · 13:00 · 14:00 · 15:00 · 16:00 · 17:00 · 18:00 · 19:00 · 20:00 · 21:00 · 22:00**
+   **de hora a hora, 24h** (BTC também 23:00–07:00 e fim de semana; ouro
+   só 08:00–22:00 em dias úteis), até 15 sinais publicados por dia no total
    Abre o site perto de um desses horários para o Render estar acordado e vê
    o sinal aparecer no canal VIP. Só publica nos momentos certos: se nesse
    horário o mercado estiver fraco/misto, não sai nada nessa hora (é de
@@ -99,7 +104,7 @@ entra no canal VIP e olha para o endereço da página — o número que começa 
 3. Painel Admin → **✅ Aceitar / Ativar VIP** → aparece o convite único → envias-lhe
    o link (ele também o vê no dashboard do site).
 4. Ele entra no canal VIP privado e passa a receber até 15 sinais/dia lá
-   (só nos momentos certos) e até 15 sinais/dia no site.
+   (só nos momentos certos; BTC 24h, ouro 08:00–22:00 dias úteis) e até 15 sinais/dia no site.
 
 Se despromoveres alguém de VIP no painel, o convite ainda não usado é anulado.
 Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
@@ -109,7 +114,9 @@ Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
 - No Render grátis o serviço **adormece após ~15 min sem visitas**. Se estiver
   a dormir à hora de um sinal, esse sinal pode atrasar (publica quando o site
   acordar, ainda dentro da janela de 55 min) ou falhar esse horário — nunca
-  duplica e nunca publica sinais inventados.
+  duplica e nunca publica sinais inventados. Isto vale também para o BTC
+  à noite: 24h é o horário do bot, mas com o site a dormir a noite toda os
+  sinais da madrugada falham esses horários (sem rajada de manhã).
 - **Só nos momentos certos (filtro moderado):** confiança ≥ 65, tendência
   EMA alinhada, MACD ou estrutura a favor e RSI sem extremo. Retém os
   fracos óbvios sem ficar horas sem sair como no filtro forte completo,

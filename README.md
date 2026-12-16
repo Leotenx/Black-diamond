@@ -1,6 +1,6 @@
 # 💎 BLACK DIAMOND — NOT EVERYONE GETS ACCESS
 
-Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), até 15 sinais/dia, só nos momentos certos.
+Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), até 15 sinais/dia no total, só nos momentos certos (BTC 24h; ouro 08:00–22:00 em dias úteis).
 Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 
 ## Stack (e porquê)
@@ -91,8 +91,11 @@ privado) no Render, o `telegram-vip.js`:
 - gera um **convite único** (`createChatInviteLink`, `member_limit=1`, 7 dias)
   quando o admin aceita um VIP — mostrado no painel Admin e no dashboard do
   cliente; sem aceitação, nenhum link. Despromover revoga o convite por usar.
-- publica **até 15 sinais VIP/dia** no canal privado (de hora a hora,
-  08:00–22:00 Europe/Lisbon, janela de retry de 55 min por horário), gerados
+- publica **até 15 sinais VIP/dia no total** no canal privado (de hora a
+  hora 24h Europe/Lisbon, janela de retry de 55 min por horário: **BTC
+  decorre 24h** — também 23:00–07:00 e fim de semana — e o **ouro só
+  08:00–22:00 em dias úteis** com o mercado aberto; horário do ouro com
+  o mercado fechado passa a BTC), gerados
   pelo mesmo motor/fontes reais do site, com Entry/SL/TP1-TP3/razões e
   aviso de risco, **só nos momentos certos** (filtro moderado: confiança
   ≥ 65, tendência EMA alinhada, MACD ou estrutura a favor e RSI sem

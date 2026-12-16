@@ -107,7 +107,8 @@ async function signals(){
  return out;
 }
 // Canal VIP privado Telegram: convite único ao aceitar VIP + até 15 sinais
-// VIP/dia automáticos (de hora a hora, 08:00–22:00 Europe/Lisbon), só nos
+// VIP/dia no total automáticos (de hora a hora 24h Europe/Lisbon: BTC
+// 24h, ouro 08:00–22:00 dias úteis), só nos
 // momentos certos (filtro moderado em telegram-vip.js). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
 // no Render; sem eles fica desligado sem partir o site. O público continua
 // só com FREE (copiador). getSignal usa o mesmo motor/fontes reais do site:

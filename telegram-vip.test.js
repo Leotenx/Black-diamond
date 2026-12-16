@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import {
   createTelegramVip, parseVipChannelId, vipSlotFor, formatVipSignal, VIP_SLOTS,
-  SLOT_WINDOW_MINUTES, assessVipMoment, VIP_MIN_CONFIDENCE,
+  SLOT_WINDOW_MINUTES, assessVipMoment, VIP_MIN_CONFIDENCE, VIP_DAILY_LIMIT,
 } from './telegram-vip.js';
 
 const CHANNEL_ID = '-1001234567890';
@@ -82,42 +82,55 @@ test('parseVipChannelId só aceita IDs -100...', () => {
   assert.equal(parseVipChannelId(undefined), null);
 });
 
-test('horários VIP: 15 slots de hora a hora 08:00–22:00, janela de 55 min (Europe/Lisbon)', () => {
-  assert.equal(VIP_SLOTS.length, 15);
-  assert.deepEqual(VIP_SLOTS.map((s) => s.time), [
+test('horários VIP: BTC 24h de hora a hora, ouro 08:00–22:00 dias úteis, limite 15/dia', () => {
+  assert.equal(VIP_DAILY_LIMIT, 15);
+  assert.equal(VIP_SLOTS.length, 24); // tentativas de hora a hora 24h
+  assert.deepEqual(VIP_SLOTS.slice(0, 15).map((s) => s.time), [
     '08:00', '09:00', '10:00', '11:00', '12:00',
     '13:00', '14:00', '15:00', '16:00', '17:00',
     '18:00', '19:00', '20:00', '21:00', '22:00',
   ]);
-  // Rotação: ativos alternados (8 XAU + 7 BTC) e timeframes pela ordem.
-  assert.equal(VIP_SLOTS.filter((s) => s.asset === 'XAUUSD').length, 8);
-  assert.equal(VIP_SLOTS.filter((s) => s.asset === 'BTCUSD').length, 7);
-  assert.deepEqual(
-    ['15m', '1h', '4h'].map((tf) => VIP_SLOTS.filter((s) => s.timeframe === tf).length),
-    [6, 6, 3]);
+  // Noite só BTC: 23:00–07:00.
+  assert.deepEqual(VIP_SLOTS.slice(15).map((s) => s.time),
+    ['23:00', '00:00', '01:00', '02:00', '03:00', '04:00', '05:00', '06:00', '07:00']);
+  assert.ok(VIP_SLOTS.slice(15).every((s) => s.asset === 'BTCUSD'));
+  // Rotação diurna: ativos alternados (8 XAU + 7 BTC) e timeframes.
+  assert.equal(VIP_SLOTS.slice(0, 15).filter((s) => s.asset === 'XAUUSD').length, 8);
+  assert.equal(VIP_SLOTS.slice(0, 15).filter((s) => s.asset === 'BTCUSD').length, 7);
   assert.deepEqual(VIP_SLOTS.slice(0, 3).map((s) => `${s.asset} ${s.timeframe}`),
     ['XAUUSD 15m', 'BTCUSD 15m', 'XAUUSD 1h']);
-  assert.deepEqual(VIP_SLOTS.at(-1), { time: '22:00', asset: 'XAUUSD', timeframe: '4h' });
-  // Janela de retry menor que o espaçamento: nunca sobrepõe o slot seguinte.
+  assert.deepEqual(VIP_SLOTS[14], { time: '22:00', asset: 'XAUUSD', timeframe: '4h' });
   assert.equal(SLOT_WINDOW_MINUTES, 55);
   assert.ok(SLOT_WINDOW_MINUTES < 60);
-  // 16 dez = inverno em Lisboa (UTC+0): 08:05Z = 08:05 locais
+  // 16 dez 2026 = quarta, inverno em Lisboa (UTC+0).
   const s0 = vipSlotFor(new Date('2026-12-16T08:05:00Z'));
   assert.equal(s0.index, 0); assert.equal(s0.day, '2026-12-16');
-  assert.equal(vipSlotFor(new Date('2026-12-16T07:59:00Z')), null);
+  assert.equal(s0.asset, 'XAUUSD');
   assert.equal(vipSlotFor(new Date('2026-12-16T08:54:00Z')).index, 0);
   assert.equal(vipSlotFor(new Date('2026-12-16T08:55:00Z')), null); // pausa antes do seguinte
   assert.equal(vipSlotFor(new Date('2026-12-16T09:00:00Z')).index, 1);
-  assert.equal(vipSlotFor(new Date('2026-12-16T12:35:00Z')).index, 4);
-  assert.equal(vipSlotFor(new Date('2026-12-16T17:00:00Z')).index, 9);
   assert.equal(vipSlotFor(new Date('2026-12-16T22:00:00Z')).index, 14);
   assert.equal(vipSlotFor(new Date('2026-12-16T22:54:00Z')).index, 14);
   assert.equal(vipSlotFor(new Date('2026-12-16T22:55:00Z')), null);
-  assert.equal(vipSlotFor(new Date('2026-12-16T23:00:00Z')), null);
-  assert.equal(vipSlotFor(new Date('2026-12-16T03:00:00Z')), null);
-  // Verão (WEST, UTC+1): 07:05Z = 08:05 em Lisboa; 21:05Z = 22:05.
+  // BTC à noite/madrugada.
+  const night = vipSlotFor(new Date('2026-12-16T23:05:00Z'));
+  assert.equal(night.index, 15); assert.equal(night.asset, 'BTCUSD');
+  const dawn = vipSlotFor(new Date('2026-12-17T03:05:00Z'));
+  assert.equal(dawn.asset, 'BTCUSD'); assert.equal(dawn.day, '2026-12-17');
+  assert.equal(vipSlotFor(new Date('2026-12-17T07:54:00Z')).time, '07:00');
+  assert.equal(vipSlotFor(new Date('2026-12-17T07:54:00Z')).asset, 'BTCUSD');
+  // Fim de semana: horários do ouro passam a BTC (ouro fechado).
+  const sat = vipSlotFor(new Date('2026-12-19T08:05:00Z')); // sábado
+  assert.equal(sat.asset, 'BTCUSD'); assert.equal(sat.goldClosed, true);
+  const sun = vipSlotFor(new Date('2026-12-20T22:05:00Z')); // domingo
+  assert.equal(sun.asset, 'BTCUSD');
+  // Sexta às 22:00 Lisboa = 17:00 Nova Iorque: ouro já fechou → BTC.
+  assert.equal(vipSlotFor(new Date('2026-12-18T22:05:00Z')).asset, 'BTCUSD');
+  // Segunda de manhã o ouro volta.
+  assert.equal(vipSlotFor(new Date('2026-12-21T08:05:00Z')).asset, 'XAUUSD');
+  // Verão (WEST, UTC+1): 07:05Z = 08:05 em Lisboa; 22:05Z = 23:05 (BTC).
   assert.equal(vipSlotFor(new Date('2026-07-16T07:05:00Z')).index, 0);
-  assert.equal(vipSlotFor(new Date('2026-07-16T21:05:00Z')).index, 14);
+  assert.equal(vipSlotFor(new Date('2026-07-16T22:05:00Z')).asset, 'BTCUSD');
 });
 
 test('sem TELEGRAM_VIP_CHANNEL_ID (ou sem token) fica desligado sem chamar a API', async () => {
@@ -585,4 +598,32 @@ test('TELEGRAM_VIP_CHART desligado: sem fotos, avisos iguais', async () => {
   priceRef.price = 2690;
   assert.equal((await vip.monitorTrades(WED)).alerts, 4); // TP1+TP2+TP3+espera
   assert.equal(photos(bot).length, 0);
+});
+
+test('BTC publica à noite (24h) e o limite de 15/dia no total é respeitado', async () => {
+  const asked = [];
+  let n = 0;
+  const { vip, bot } = makeVip({
+    getSignal: async (asset, timeframe) => {
+      asked.push(`${asset} ${timeframe}`);
+      return { ...fakeSignal(`SIG-${++n}`), asset, timeframe };
+    },
+  });
+  // Madrugada: slot BTC publica, numerado dentro do limite do dia.
+  const dawn = await vip.publishDue(new Date('2026-12-17T02:05:00Z'));
+  assert.equal(dawn.posted, true);
+  assert.equal(asked.at(-1), 'BTCUSD 1h');
+  assert.match(sends(bot).at(-1).payload.text, /sinal 1\/15/);
+  assert.match(sends(bot).at(-1).payload.text, /BTC\/USD/);
+
+  // Dia seguinte cheio: 15 publicados 08:00–22:00, às 23:00 já não sai
+  // (BTC 24h tenta, mas o total do dia fica nos 15 prometidos).
+  for (let h = 8; h <= 22; h++) {
+    const r = await vip.publishDue(new Date(`2026-12-18T${String(h).padStart(2, '0')}:05:00Z`));
+    assert.equal(r.posted, true, `slot ${h}:00`);
+  }
+  assert.match(sends(bot).at(-1).payload.text, /sinal 15\/15/);
+  const over = await vip.publishDue(new Date('2026-12-18T23:05:00Z'));
+  assert.equal(over.skipped, 'daily-limit');
+  assert.equal(sends(bot).length, 16); // 1 da madrugada + 15 do dia
 });
