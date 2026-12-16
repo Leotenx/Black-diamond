@@ -1,2 +1,2 @@
 self.addEventListener('fetch',e=>{e.respondWith(fetch(e.request).catch(()=>caches.match('/')))});
-self.addEventListener('install',e=>{e.waitUntil(caches.open('bd-v1').then(c=>c.addAll(['/','/logo.jpg'])))});
+self.addEventListener('install',e=>{e.waitUntil(caches.open('bd-v2').then(c=>c.addAll(['/','/logo.jpg'])))});

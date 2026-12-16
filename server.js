@@ -59,7 +59,13 @@ const body=req=>new Promise(r=>{let d='';req.on('data',c=>d+=c);req.on('end',()=
 async function user(req){const t=(req.headers.cookie||'').match(/bd_session=([^;]+)/)?.[1];if(!t)return null;
  const th=crypto.createHash('sha256').update(t).digest('hex');
  const rows=await q('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?',[th]);
- return rows[0]||null}
+ const u=rows[0]||null;
+ // O e-mail do dono é sempre ADMIN: repõe o role se tiver sido alterado
+ // (ex.: clicar "VIP" ao lado do próprio nome despromovia o admin e o
+ // painel desaparecia). Assim ele recupera o acesso sem recriar conta.
+ if(u&&u.email.toLowerCase()===ADMIN&&u.role!=='ADMIN'){
+  await q("UPDATE users SET role='ADMIN' WHERE id=?",[u.id]);u.role='ADMIN'}
+ return u}
 const pub=u=>u&&({id:u.id,name:u.name,email:u.email,role:u.role,status:u.status});
 const limit=u=>u.role==='VIP'||u.role==='ADMIN'?10:2;
 async function usedToday(u){const rows=await q('SELECT COUNT(*) n FROM unlocks WHERE user_id=? AND day=?',[u.id,day()]);return Number(rows[0]?.n||0)}
@@ -113,6 +119,8 @@ export const server=http.createServer(async(req,res)=>{
    const u=(await q('SELECT * FROM users WHERE email=?',[(email||'').toLowerCase()]))[0];
    if(!u||!checkPw(password||'',u.password))return json(res,401,{error:'E-mail ou palavra-passe errados.'});
    if(u.status==='SUSPENDED')return json(res,403,{error:'Conta suspensa. Contacta @leotenx no Telegram.'});
+   if(u.email.toLowerCase()===ADMIN&&u.role!=='ADMIN'){
+    await q("UPDATE users SET role='ADMIN' WHERE id=?",[u.id]);u.role='ADMIN'}
    const t=crypto.randomBytes(32).toString('hex');
    await q('INSERT INTO sessions VALUES(?,?,?)',[crypto.createHash('sha256').update(t).digest('hex'),u.id,new Date().toISOString()]);
    res.writeHead(200,{'Content-Type':'application/json','Set-Cookie':`bd_session=${t}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000`});
@@ -135,9 +143,15 @@ export const server=http.createServer(async(req,res)=>{
    return json(res,201,{ok:true,message:'Pedido registado. Envia 160 € para Revolut @leomonde e fala com @leotenx no Telegram. O VIP só ativa após confirmação manual.'})}
   if(p.startsWith('/api/admin/')){const u=await user(req);if(!u||u.role!=='ADMIN')return json(res,403,{error:'Só administrador.'});
    if(p==='/api/admin/users')return json(res,200,{users:await q('SELECT id,name,email,role,status,created FROM users ORDER BY id DESC'),
-     requests:await q("SELECT r.id,r.status,r.created,u.name,u.email FROM vip_requests r JOIN users u ON u.id=r.user_id ORDER BY r.id DESC")});
+     requests:await q("SELECT r.id,r.user_id,r.status,r.created,u.name,u.email FROM vip_requests r JOIN users u ON u.id=r.user_id ORDER BY r.id DESC")});
    const b=await body(req);
-   if(p==='/api/admin/set-role'){await q('UPDATE users SET role=? WHERE id=?',[b.role,b.userId]);
+   if(p==='/api/admin/set-role'){
+    if(!['FREE','VIP'].includes(b.role))return json(res,400,{error:'Role inválido.'});
+    const target=(await q('SELECT * FROM users WHERE id=?',[b.userId]))[0];
+    if(!target)return json(res,404,{error:'Utilizador não encontrado.'});
+    if(target.email.toLowerCase()===ADMIN||target.role==='ADMIN')
+     return json(res,400,{error:'O administrador não pode ser despromovido.'});
+    await q('UPDATE users SET role=? WHERE id=?',[b.role,b.userId]);
     if(b.role==='VIP')await q("UPDATE vip_requests SET status='APPROVED' WHERE user_id=?",[b.userId]);
     return json(res,200,{ok:true})}
    if(p==='/api/admin/set-status'){await q('UPDATE users SET status=? WHERE id=?',[b.status,b.userId]);return json(res,200,{ok:true})}
