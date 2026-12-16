@@ -10,6 +10,14 @@
 //    Sem aceitação/pagamento confirmado, nenhum link é gerado.
 // 2) Sinais VIP automáticos: até 15/dia, de hora a hora das 08:00 às
 //    22:00 (Europe/Lisbon), gerados pelo motor do site a partir de dados reais.
+//    Só publica sinais FORTES (assessVipStrength): confiança >= 75 E
+//    confluência completa — EMA 9/21/50 alinhadas com preço do lado certo
+//    da EMA 50, MACD a favor, RSI em zona de força sem extremo e estrutura
+//    (HH/HL ou LH/LL) a favor. Um sinal que falhe qualquer critério fica
+//    retido sem reclamar o horário e volta a tentar dentro da janela do
+//    slot; se nunca ficar forte, esse horário fica sem sinal (pode sair
+//    menos de 15/dia — qualidade acima de quantidade). O score nunca é
+//    alterado nem inventado.
 //    Se a fonte de mercado falhar, não publica nada inventado — tenta outra
 //    vez dentro da janela do horário. Deduplicação persistente na mesma BD
 //    (Neon/SQLite): cada horário publica uma vez só, mesmo após reinícios.
@@ -47,6 +55,86 @@ export const VIP_SLOTS = Array.from({ length: 15 }, (_, i) => {
 // Janela de retry de cada horário: 55 min (< espaçamento de 60 min), para
 // nunca sobrepor o horário seguinte nem criar rajadas de sinais atrasados.
 export const SLOT_WINDOW_MINUTES = 55;
+// Confiança mínima para um sinal sair no canal VIP do Telegram (só aqui:
+// o site/FREE e o copiador não são afetados). Abaixo disto, o sinal fica
+// retido e o horário pode ficar sem sinal — até 15/dia, não garantidos 15.
+export const VIP_MIN_CONFIDENCE = 75;
+
+// Filtro de força do canal VIP: um sinal só é "forte" com confluência
+// completa na direção dele. Confiança alta sozinha não chega (foi assim
+// que saíram sinais fracos em sequência): exige também tendência EMA
+// alinhada, MACD a favor, RSI em força sem extremo e estrutura a favor.
+// Devolve {strong, failures[], checks{}} — failures em português, para o
+// log explicar exatamente porque é que o horário ficou sem sinal.
+// Lê os indicadores numéricos do motor; se algum faltar (ex.: upload
+// parcial de ficheiros), deduz das razões técnicas do próprio sinal.
+export function assessVipStrength(signal) {
+  const failures = [];
+  const checks = {};
+  const dir = signal?.direction;
+  const buy = dir === 'BUY';
+  if (!buy && dir !== 'SELL') {
+    return { strong: false, failures: ['direção inválida/em falta'], checks };
+  }
+  const ind = signal.indicators || {};
+  const reasons = (signal.reasons || []).join(' · ');
+  const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
+
+  // 1) Confiança técnica mínima (score real do motor, nunca alterado).
+  const conf = num(signal.confidenceScore);
+  checks.confidence = conf !== null && conf >= VIP_MIN_CONFIDENCE;
+  if (!checks.confidence) {
+    failures.push(`confiança ${conf === null ? 'em falta/inválida' : conf} abaixo de ${VIP_MIN_CONFIDENCE}`);
+  }
+  // Score bruto do motor (quando presente) tem de apontar na mesma
+  // direção e com magnitude coerente com a confiança exigida.
+  const score = num(signal.score);
+  if (score !== null && (buy ? score < 50 : score > -50)) {
+    checks.confidence = false;
+    failures.push(`score técnico ${score} fraco/contra a direção`);
+  }
+
+  // 2) Tendência EMA alinhada + preço do lado certo da EMA 50.
+  const e9 = num(ind.ema9), e21 = num(ind.ema21), e50 = num(ind.ema50);
+  const entry = num(signal.entry);
+  if (e9 !== null && e21 !== null && e50 !== null) {
+    checks.ema = buy ? (e9 > e21 && e21 > e50) : (e9 < e21 && e21 < e50);
+    if (entry !== null) checks.ema = checks.ema && (buy ? entry > e50 : entry < e50);
+  } else {
+    checks.ema = buy
+      ? reasons.includes('EMA 9 > 21 > 50') && reasons.includes('Preço acima da EMA 50')
+      : reasons.includes('EMA 9 < 21 < 50') && reasons.includes('Preço abaixo da EMA 50');
+  }
+  if (!checks.ema) failures.push('EMA 9/21/50 não alinhadas com a direção (ou preço do lado errado da EMA 50)');
+
+  // 3) MACD a favor (histograma do lado da direção).
+  const hist = num(ind.macdHist);
+  checks.macd = hist !== null
+    ? (buy ? hist > 0 : hist < 0)
+    : (buy ? reasons.includes('MACD acima da linha de sinal')
+           : reasons.includes('MACD abaixo da linha de sinal'));
+  if (!checks.macd) failures.push('MACD contra a direção');
+
+  // 4) RSI em zona de força sem extremo: BUY 50–70, SELL 30–50.
+  //    Fora disso é extremo (sobrecompra/sobrevenda) ou força contra.
+  const rsi = num(ind.rsi);
+  const rsiFromReasons = reasons.match(/RSI ([\d.]+)/);
+  const rsiVal = rsi !== null ? rsi : (rsiFromReasons ? Number(rsiFromReasons[1]) : null);
+  checks.rsi = rsiVal !== null && (buy ? (rsiVal > 50 && rsiVal < 70)
+                                        : (rsiVal < 50 && rsiVal > 30));
+  if (!checks.rsi) {
+    failures.push(`RSI ${rsiVal === null ? 'em falta' : rsiVal} fora da zona de força ${buy ? '50–70' : '30–50'} (extremo ou contra)`);
+  }
+
+  // 5) Estrutura a favor: HH/HL para BUY, LH/LL para SELL.
+  const structure = String(ind.structure || '');
+  checks.structure = buy
+    ? (structure.startsWith('Bullish') || reasons.includes('Estrutura bullish'))
+    : (structure.startsWith('Bearish') || reasons.includes('Estrutura bearish'));
+  if (!checks.structure) failures.push('estrutura de mercado não está a favor (sem HH/HL ou LH/LL)');
+
+  return { strong: failures.length === 0, failures, checks };
+}
 
 export function parseVipChannelId(value) {
   const s = String(value ?? '').trim();
@@ -95,6 +183,7 @@ export function formatVipSignal(signal, slot) {
     `💎 <b>BLACK DIAMOND VIP</b> · ${esc(slot?.time || '')} · sinal ${(slot?.index ?? 0) + 1}/${VIP_SLOTS.length}`,
     `<b>${pair} · ${esc(signal.timeframe)}</b>`,
     `${dir} · Confidence score técnico: <b>${esc(signal.confidenceScore)}/100</b>`,
+    '💎 Sinal forte: tendência, MACD, RSI e estrutura alinhados.',
     '',
     `🎯 Entry: <b>${esc(signal.entry)}</b>`,
     `🛑 Stop Loss: <b>${esc(signal.stopLoss)}</b>`,
@@ -151,7 +240,7 @@ export function formatSlAlert(trade, price) {
 export function formatWaitingAlert(trade, outcome) {
   return [
     `🏁 <b>Operação fechada</b> (${outcome === 'TP3' ? '✅ TP3' : '🛑 SL'}) — ${tradeRef(trade)}`,
-    '⏳ À espera de novo sinal. O próximo sinal VIP sai no horário seguinte.',
+    '⏳ À espera de novo sinal forte. O próximo só sai quando estiver forte — qualidade acima de quantidade.',
     'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
   ].join('\n');
 }
@@ -345,6 +434,26 @@ export function createTelegramVip(options = {}) {
       if (!signal || signal.unavailable || !signal.id) {
         logError(`sinal VIP ${slot.time} adiado: dados de mercado indisponíveis.`);
         return { ok: false, skipped: 'unavailable', slot };
+      }
+
+      // Filtro de força do canal VIP: só publica sinal FORTE (confiança
+      // >= 75 + EMA alinhadas + MACD a favor + RSI em força sem extremo +
+      // estrutura a favor). Se falhar qualquer critério NÃO publica nem
+      // reclama o horário — volta a tentar dentro da janela de 55 min do
+      // slot, por isso se o mercado ficar forte ainda publica; se nunca
+      // ficar, esse horário fica sem sinal (menos de 15/dia). Nada é
+      // inventado nem o score é alterado.
+      const strength = assessVipStrength(signal);
+      if (!strength.strong) {
+        log(`sinal VIP ${slot.time} retido (não está forte): ` +
+            `${strength.failures.join('; ')} — não publicado nem horário ` +
+            `reclamado; volto a tentar dentro da janela do slot e, se não ` +
+            `ficar forte, este horário fica sem sinal.`);
+        return { ok: true, skipped: 'not-strong', slot,
+                 confidenceScore: Number.isFinite(signal.confidenceScore)
+                   ? signal.confidenceScore : null,
+                 minConfidence: VIP_MIN_CONFIDENCE,
+                 failures: strength.failures, checks: strength.checks };
       }
 
       // O mesmo sinal (mesma vela) não se repete no mesmo dia.
@@ -544,7 +653,7 @@ export function createTelegramVip(options = {}) {
     }
     stopped = false;
     log(`ativado: canal VIP privado ${channelId}, convites únicos na aceitação` +
-        (publishEnabled ? `, até ${VIP_SLOTS.length} sinais/dia de hora a hora (${VIP_SLOTS[0].time}–${VIP_SLOTS.at(-1).time} ${timeZone})`
+        (publishEnabled ? `, até ${VIP_SLOTS.length} sinais/dia de hora a hora (${VIP_SLOTS[0].time}–${VIP_SLOTS.at(-1).time} ${timeZone}, só sinais fortes: confiança >= ${VIP_MIN_CONFIDENCE} + EMA/MACD/RSI/estrutura alinhados)`
                         : ' (publicação automática desligada por TELEGRAM_VIP_PUBLISH=0)') +
         ` e avisos TP1/TP2/TP3/SL a cada ${checkSeconds}s.`);
     const loop = async () => {

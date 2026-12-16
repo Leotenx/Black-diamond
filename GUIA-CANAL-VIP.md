@@ -3,7 +3,13 @@
 O que fica a funcionar:
 - **Canal público** Tenxinvestpublic continua só com FREE (o bot copiador, como já está).
 - **Canal privado BLACK DIAMOND VIP** recebe automaticamente **até 15 sinais VIP por dia**
-  (XAU/USD e BTC/USD, com Entry, Stop Loss, TP1/TP2/TP3 e razões técnicas).
+  (XAU/USD e BTC/USD, com Entry, Stop Loss, TP1/TP2/TP3 e razões técnicas),
+  mas **só quando o sinal está forte**: confiança >= 75 **e** tendência
+  (EMA 9/21/50), MACD, RSI (sem extremo) e estrutura todos alinhados na
+  mesma direção. Um horário com sinal fraco ou sem confluência fica retido,
+  volta a tentar dentro da janela desse horário e, se nunca ficar forte,
+  fica sem sinal — por isso num dia podem sair menos de 15. É de propósito:
+  qualidade acima de quantidade, para não saírem sinais fracos em sequência.
 - Cada operação VIP é acompanhada do início ao fim: quando o preço toca no
   **TP1, TP2 ou TP3**, o bot avisa no canal privado (**✅ TP1 atingido**, etc.,
   em resposta à mensagem da operação); se bater no **SL**, avisa também
@@ -65,14 +71,20 @@ entra no canal VIP e olha para o endereço da página — o número que começa 
    o preço lá chegar:
    **08:00 · 09:00 · 10:00 · 11:00 · 12:00 · 13:00 · 14:00 · 15:00 · 16:00 · 17:00 · 18:00 · 19:00 · 20:00 · 21:00 · 22:00**
    Abre o site perto de um desses horários para o Render estar acordado e vê
-   o sinal aparecer no canal VIP.
+   o sinal aparecer no canal VIP. ⚠️ Só aparece se o sinal estiver forte
+   (confiança >= 75 + EMA/MACD/RSI/estrutura alinhados); se não estiver,
+   fica retido a tentar dentro da janela do horário e pode não sair sinal
+   nesse horário (é o filtro de qualidade combinado, não é avaria). Nos
+   Logs do Render aparece o motivo: `sinal VIP HH:MM retido (não está
+   forte): ...`.
 
 ## Como fica o dia a dia
 1. Cliente regista-se no site, pede VIP e paga 160 € na Revolut (@leomonde).
 2. Confirmas o pagamento e falas com ele em @leotenx.
 3. Painel Admin → **✅ Aceitar / Ativar VIP** → aparece o convite único → envias-lhe
    o link (ele também o vê no dashboard do site).
-4. Ele entra no canal VIP privado e passa a receber os 15 sinais/dia lá e no site.
+4. Ele entra no canal VIP privado e passa a receber até 15 sinais/dia lá
+   (só sinais fortes, pode sair menos) e até 15 sinais/dia no site.
 
 Se despromoveres alguém de VIP no painel, o convite ainda não usado é anulado.
 Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
@@ -83,7 +95,14 @@ Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
   a dormir à hora de um sinal, esse sinal pode atrasar (publica quando o site
   acordar, ainda dentro da janela de 55 min) ou falhar esse horário — nunca
   duplica e nunca publica sinais inventados. Com visitas ao site durante o dia,
-  os 15 sinais saem nos horários.
+  saem até 15 sinais nos horários.
+- **Filtro de força (só sinais fortes):** se num horário o sinal tiver
+  confiança abaixo de 75 ou falhar a confluência (EMA desalinhadas, MACD
+  contra, RSI em extremo/contra, estrutura contra), ele não é publicado; o
+  bot volta a tentar dentro da janela de 55 min desse horário e só publica
+  se ficar forte. Se nunca ficar, esse horário fica sem sinal e o dia fica
+  com menos de 15. Isto reduz sinais fracos, mas não garante acertos —
+  SL continua a poder acontecer, com aviso e gestão de risco.
 - Se a fonte de preços (Binance/Kraken pública) falhar num horário, esse sinal
   não é publicado com preços inventados; tenta outra vez dentro da janela.
 - O convite único vale 7 dias e só para 1 pessoa. Se expirar ou se gastar,

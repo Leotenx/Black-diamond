@@ -43,5 +43,5 @@ export function analyze(asset,tf,cs){
  return{id:`${asset}-${tf}-${last.t}-${dir}`,asset,timeframe:tf,direction:dir,entry:fmt(entry),stopLoss:fmt(sl),
   takeProfit1:fmt(tp1),takeProfit2:fmt(tp2),takeProfit3:fmt(tp3),riskReward:'1:1 / 1:2 / 1:3',
   confidenceScore:confidence,score,reasons,status:'ACTIVE',createdAt:new Date(last.t).toISOString(),
-  indicators:{ema9:fmt(e9),ema21:fmt(e21),ema50:fmt(e50),rsi:+r.toFixed(1),atr:fmt(a),macd:+m.macd.toFixed(4),support:fmt(lo),resistance:fmt(hi),fibonacci:fib,structure:hh&&hl?'Bullish HH/HL':lh&&ll?'Bearish LH/LL':'Mista / transição (possível CHOCH a vigiar)'}};
+  indicators:{ema9:fmt(e9),ema21:fmt(e21),ema50:fmt(e50),rsi:+r.toFixed(1),atr:fmt(a),macd:+m.macd.toFixed(4),macdSignal:+m.signal.toFixed(4),macdHist:+m.hist.toFixed(4),support:fmt(lo),resistance:fmt(hi),fibonacci:fib,structure:hh&&hl?'Bullish HH/HL':lh&&ll?'Bearish LH/LL':'Mista / transição (possível CHOCH a vigiar)',bos:bosBull?'bullish':bosBear?'bearish':null,sweep:sweepBull?'bullish':sweepBear?'bearish':null,fvg,orderBlock:ob}};
 }

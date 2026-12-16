@@ -1,6 +1,6 @@
 # 💎 BLACK DIAMOND — NOT EVERYONE GETS ACCESS
 
-Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), 15 sinais/dia.
+Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), até 15 sinais/dia — só quando está forte.
 Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 
 ## Stack (e porquê)
@@ -83,7 +83,7 @@ também passa a “Leo” como palavra inteira, preservando a capitalização
 ## Como funciona o VIP
 1. A pessoa regista-se, clica “Pedir ativação VIP” e envia 160 € na Revolut para **@leomonde**.
 2. Fala contigo em @leotenx. Confirmas o pagamento.
-3. No painel Admin, clicas **Ativar VIP** — só então abre a área VIP (15 sinais/dia, vitalício).
+3. No painel Admin, clicas **Ativar VIP** — só então abre a área VIP (até 15 sinais/dia, vitalício; no canal Telegram só saem sinais fortes).
 
 ## Canal VIP privado no Telegram (opcional)
 Com `TELEGRAM_BOT_TOKEN` + `TELEGRAM_VIP_CHANNEL_ID` (ID `-100...` do canal
@@ -94,7 +94,16 @@ privado) no Render, o `telegram-vip.js`:
 - publica **até 15 sinais VIP/dia** no canal privado (de hora a hora,
   08:00–22:00 Europe/Lisbon, janela de retry de 55 min por horário), gerados
   pelo mesmo motor/fontes reais do site, com Entry/SL/TP1-TP3/razões e
-  aviso de risco. Fonte indisponível = não publica
+  aviso de risco. **Só sai sinal FORTE** (`assessVipStrength`): confiança
+  (`confidenceScore`) >= 75 **e** confluência completa na direção do sinal —
+  EMA 9/21/50 alinhadas com o preço do lado certo da EMA 50, MACD a favor,
+  RSI em zona de força sem extremo (BUY 50–70, SELL 30–50) e estrutura a
+  favor (HH/HL ou LH/LL). Um sinal que falhe qualquer critério fica retido
+  sem reclamar o horário e volta a tentar dentro da janela de 55 min — se
+  ficar forte ainda publica, se nunca ficar esse horário fica sem sinal,
+  por isso pode sair **menos de 15/dia** (qualidade acima de quantidade; o
+  score nunca é alterado; este filtro é só do canal VIP Telegram, não do
+  site/FREE). Fonte indisponível = não publica
   (nunca inventa). Deduplicação persistente (`telegram_vip_posts`) e convites
   em `vip_invites`, na mesma BD Neon/SQLite.
 - **avisos TP1/TP2/TP3/SL**: cada operação publicada fica guardada

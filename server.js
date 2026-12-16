@@ -107,7 +107,8 @@ async function signals(){
  return out;
 }
 // Canal VIP privado Telegram: convite único ao aceitar VIP + até 15 sinais
-// VIP/dia automáticos (de hora a hora, 08:00–22:00 Europe/Lisbon). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
+// VIP/dia automáticos (de hora a hora, 08:00–22:00 Europe/Lisbon), só
+// quando o sinal está forte (confiança >= 75 + confluência completa). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
 // no Render; sem eles fica desligado sem partir o site. O público continua
 // só com FREE (copiador). getSignal usa o mesmo motor/fontes reais do site:
 // se a fonte falhar, lança e nada é publicado (nunca sinal inventado).
@@ -158,7 +159,7 @@ export const server=http.createServer(async(req,res)=>{
   if(p==='/api/unlock'&&req.method==='POST'){const u=await user(req);if(!u)return json(res,401,{error:'Faz login primeiro.'});
    const{signalId}=await body(req);
    const already=(await q('SELECT 1 AS x FROM unlocks WHERE user_id=? AND signal_id=?',[u.id,signalId]))[0];
-   if(!already&&await usedToday(u)>=limit(u))return json(res,403,{error:u.role==='FREE'?'Limite FREE atingido: 2 sinais/dia. VIP vitalício 160 € dá 15/dia.':'Limite VIP atingido: 15 sinais/dia.'});
+   if(!already&&await usedToday(u)>=limit(u))return json(res,403,{error:u.role==='FREE'?'Limite FREE atingido: 2 sinais/dia. VIP vitalício 160 € dá até 15/dia, só sinais fortes.':'Limite VIP atingido: até 15 sinais/dia.'});
    if(!already)await q('INSERT INTO unlocks(user_id,signal_id,day) VALUES(?,?,?)',[u.id,signalId,day()]);
    const all=await signals();const sig=all.find(s=>s.id===signalId);
    if(!sig)return json(res,404,{error:'Sinal já não está ativo. Atualiza a página.'});

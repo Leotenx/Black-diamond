@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import {
   createTelegramVip, parseVipChannelId, vipSlotFor, formatVipSignal, VIP_SLOTS,
-  SLOT_WINDOW_MINUTES,
+  SLOT_WINDOW_MINUTES, VIP_MIN_CONFIDENCE, assessVipStrength,
 } from './telegram-vip.js';
 
 const CHANNEL_ID = '-1001234567890';
@@ -44,7 +44,12 @@ const fakeSignal = (id = 'XAUUSD-15m-1-BUY') => ({
   id, asset: 'XAUUSD', timeframe: '15m', direction: 'BUY',
   entry: 2650.5, stopLoss: 2640.1, takeProfit1: 2660.9,
   takeProfit2: 2671.3, takeProfit3: 2681.7, riskReward: '1:1 / 1:2 / 1:3',
-  confidenceScore: 72, reasons: ['EMA 9 > 21 > 50 (tendência de alta)', 'RSI 58.2 em força compradora'],
+  confidenceScore: 80, score: 60,
+  indicators: { ema9: 2649, ema21: 2645, ema50: 2640, rsi: 58.2, macdHist: 1.2,
+                structure: 'Bullish HH/HL' },
+  reasons: ['EMA 9 > 21 > 50 (tendência de alta)', 'Preço acima da EMA 50',
+            'MACD acima da linha de sinal', 'RSI 58.2 em força compradora',
+            'Estrutura bullish: máximos e mínimos ascendentes (HH/HL)'],
   source: 'Binance pública (XAUUSDT)',
 });
 
@@ -165,6 +170,106 @@ test('fonte indisponível não publica sinal inventado; recupera na mesma janela
   fail = false;
   const r2 = await vip.publishDue(new Date('2026-12-16T08:20:00Z'));
   assert.equal(r2.posted, true);
+});
+
+test('sinal fraco (confiança abaixo de 75) fica retido: não publica nem reclama o horário; ao subir publica no mesmo slot', async () => {
+  assert.equal(VIP_MIN_CONFIDENCE, 75);
+  let score = 74;
+  const q = memoryQ();
+  const logs = [];
+  const { vip, bot } = makeVip({
+    q,
+    logger: { log: (...a) => logs.push(a.join(' ')), error() {} },
+    getSignal: async () => ({ ...fakeSignal(), confidenceScore: score }),
+  });
+  const held = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
+  assert.equal(held.skipped, 'not-strong');
+  assert.equal(held.confidenceScore, 74);
+  assert.equal(held.minConfidence, 75);
+  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0);
+  // Horário não reclamado: nada gravado para este slot.
+  assert.equal((await q('SELECT * FROM telegram_vip_posts')).length, 0);
+  assert.match(logs.join('\n'), /retido \(não está forte\).*confiança 74 abaixo de 75/);
+  assert.match(logs.join('\n'), /volto a tentar dentro da janela do slot/);
+
+  // A confiança sobe ainda dentro da janela: publica no mesmo horário.
+  score = 80;
+  const posted = await vip.publishDue(new Date('2026-12-16T08:20:00Z'));
+  assert.equal(posted.posted, true);
+  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 1);
+});
+
+test('score em falta/inválido fica retido; exatamente 75 publica', async () => {
+  let signal = fakeSignal();
+  delete signal.confidenceScore;
+  const q = memoryQ();
+  const { vip, bot } = makeVip({ q, getSignal: async () => signal });
+  const held = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
+  assert.equal(held.skipped, 'not-strong');
+  assert.equal(held.confidenceScore, null);
+  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0);
+  assert.equal((await q('SELECT * FROM telegram_vip_posts')).length, 0);
+
+  // Exatamente no mínimo já sai (mesmo slot, ainda na janela).
+  signal = { ...fakeSignal(), confidenceScore: 75 };
+  const posted = await vip.publishDue(new Date('2026-12-16T08:20:00Z'));
+  assert.equal(posted.posted, true);
+  const sends = bot.calls.filter((c) => c.method === 'sendMessage');
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.text, /Confidence score técnico: <b>75\/100<\/b>/);
+});
+
+test('confiança alta não chega: sem confluência (EMA/MACD/RSI/estrutura) fica retido', async () => {
+  const variants = [
+    ['EMA desalinhadas', { indicators: { ...fakeSignal().indicators, ema9: 2630 } }],
+    ['preço do lado errado da EMA 50', { entry: 2635 }],
+    ['MACD contra', { indicators: { ...fakeSignal().indicators, macdHist: -0.5 } }],
+    ['RSI em extremo (sobrecompra)', { indicators: { ...fakeSignal().indicators, rsi: 78 } }],
+    ['RSI contra a direção', { indicators: { ...fakeSignal().indicators, rsi: 38 } }],
+    ['estrutura mista/contra', { indicators: { ...fakeSignal().indicators, structure: 'Mista / transição (possível CHOCH a vigiar)' },
+                                 reasons: ['EMA 9 > 21 > 50 (tendência de alta)'] }],
+    ['score bruto fraco apesar da confiança', { score: 20 }],
+  ];
+  for (const [name, patch] of variants) {
+    const signal = { ...fakeSignal(), confidenceScore: 90, ...patch };
+    const verdict = assessVipStrength(signal);
+    assert.equal(verdict.strong, false, name);
+    assert.ok(verdict.failures.length >= 1, name);
+    const q = memoryQ();
+    const { vip, bot } = makeVip({ q, getSignal: async () => signal });
+    const held = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
+    assert.equal(held.skipped, 'not-strong', name);
+    assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0, name);
+    assert.equal((await q('SELECT * FROM telegram_vip_posts')).length, 0, name);
+  }
+});
+
+test('sinal forte SELL (confluência bearish completa) publica; fraco no slot, forte depois publica', async () => {
+  let signal = { ...fakeSignal('XAUUSD-15m-9-SELL'), direction: 'SELL', confidenceScore: 53, score: -6 };
+  const { vip, bot } = makeVip({ getSignal: async () => signal });
+  const held = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
+  assert.equal(held.skipped, 'not-strong');
+  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0);
+  signal = { ...signal, confidenceScore: 82, score: -64, entry: 3606.45,
+    stopLoss: 3616.28, takeProfit1: 3596.62, takeProfit2: 3586.79, takeProfit3: 3576.96,
+    indicators: { ema9: 3610, ema21: 3615, ema50: 3625, rsi: 41, macdHist: -0.8,
+                  structure: 'Bearish LH/LL' },
+    reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'Preço abaixo da EMA 50',
+              'MACD abaixo da linha de sinal', 'Estrutura bearish: máximos e mínimos descendentes (LH/LL)'] };
+  assert.equal(assessVipStrength(signal).strong, true);
+  const posted = await vip.publishDue(new Date('2026-12-16T08:30:00Z'));
+  assert.equal(posted.posted, true);
+  const sends = bot.calls.filter((c) => c.method === 'sendMessage');
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].payload.text, /Sinal forte/);
+});
+
+test('assessVipStrength aceita razões técnicas quando faltam indicadores numéricos', () => {
+  const signal = { ...fakeSignal() };
+  delete signal.indicators;
+  assert.equal(assessVipStrength(signal).strong, true);
+  const weak = { ...signal, reasons: ['RSI 58.2 em força compradora'] };
+  assert.equal(assessVipStrength(weak).strong, false);
 });
 
 test('mesmo sinal não se repete no mesmo dia em horários diferentes', async () => {
@@ -350,7 +455,12 @@ test('SL fecha a operação (long e short) com aviso e espera de novo sinal', as
 
   // Short: TP é para baixo, SL para cima.
   const short = { ...fakeSignal('BTCUSD-15m-1-SELL'), asset: 'BTCUSD', direction: 'SELL',
-    entry: 90000, stopLoss: 91000, takeProfit1: 89000, takeProfit2: 88000, takeProfit3: 87000 };
+    entry: 90000, stopLoss: 91000, takeProfit1: 89000, takeProfit2: 88000, takeProfit3: 87000,
+    score: -60,
+    indicators: { ema9: 90100, ema21: 90500, ema50: 91000, rsi: 42, macdHist: -25,
+                  structure: 'Bearish LH/LL' },
+    reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'Preço abaixo da EMA 50',
+              'MACD abaixo da linha de sinal', 'Estrutura bearish: máximos e mínimos descendentes (LH/LL)'] };
   const pr2 = { price: 90000 };
   const m2 = makeVipWithPrice(pr2, { getSignal: async () => short });
   await m2.vip.publishDue(WED);
