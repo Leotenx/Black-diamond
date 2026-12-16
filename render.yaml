@@ -10,3 +10,7 @@ services:
         value: Yakusaladeira6@hotmail.com
       - key: TIMEZONE
         value: Europe/Lisbon
+      # Connection string do Neon (contas guardadas para sempre).
+      # sync: false = o Render pede o valor no dashboard, nunca vai no GitHub.
+      - key: DATABASE_URL
+        sync: false

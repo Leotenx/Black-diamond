@@ -5,7 +5,7 @@ Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 
 ## Stack (e porquê)
 - **Node.js puro (≥22.5), sem dependências** — nada para instalar, arranca em qualquer alojamento grátis.
-- **SQLite** (`node:sqlite`, incluído no Node) — base de dados num ficheiro, sem custos.
+- **Neon Postgres grátis** (com `DATABASE_URL`) — contas, sessões, pedidos VIP e desbloqueios guardados para sempre, mesmo que o Render adormeça/reinicie. Acedido por SQL-over-HTTP com `fetch`, sem drivers para instalar. Sem `DATABASE_URL`, usa **SQLite local** (`node:sqlite`) só para testes.
 - **Frontend** HTML/CSS/JS numa página, com PWA (adicionar ao ecrã principal).
 - **Dados de mercado**: fontes públicas gratuitas (Binance pública; XAU via XAUUSDT/PAXGUSDT). Se a fonte falhar, o sinal aparece **indisponível** — nunca há preços inventados nem modo DEMO.
 - **Segurança**: passwords com hash scrypt, sessões com cookie HttpOnly, limites FREE/VIP impostos no servidor, VIP só com ativação manual do admin.
@@ -22,7 +22,7 @@ Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 7. Abre o site e **regista-te com Yakusaladeira6@hotmail.com** — essa conta nasce como ADMINISTRATOR e vê o painel Admin.
 8. Partilha o link com quem quiseres. No telemóvel: menu do browser → **Adicionar ao ecrã principal**.
 
-⚠️ No plano grátis do Render, o site “adormece” sem visitas (demora ~1 min a acordar) e a base de dados pode reiniciar em novos deploys. Para guardar utilizadores para sempre, usa um disco persistente ou Postgres externo (variável `DATABASE_PATH` aponta para o ficheiro SQLite).
+⚠️ No plano grátis do Render, o site “adormece” sem visitas (demora ~1 min a acordar). Com `DATABASE_URL` do Neon, as contas **não** se apagam ao adormecer/reiniciar — só tens de criar o admin uma vez. Guia completo: `GUIA-CONTAS-PARA-SEMPRE.md`.
 
 ## Correr no teu computador
 ```bash

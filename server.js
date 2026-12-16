@@ -3,24 +3,66 @@ import crypto from 'node:crypto';import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';import {analyze} from './indicators.js';
 const root=path.dirname(fileURLToPath(import.meta.url)); // flat: tudo na raiz
 const PORT=process.env.PORT||3000, ADMIN=(process.env.ADMIN_EMAIL||'Yakusaladeira6@hotmail.com').toLowerCase();
-const DB_PATH=process.env.DATABASE_PATH||path.join(root,'data.db');
-fs.mkdirSync(path.dirname(DB_PATH),{recursive:true});
-const db=new DatabaseSync(DB_PATH);
-db.exec(`CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,email TEXT UNIQUE,password TEXT,role TEXT DEFAULT 'FREE',status TEXT DEFAULT 'ACTIVE',created TEXT);
-CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,created TEXT);
-CREATE TABLE IF NOT EXISTS unlocks(id INTEGER PRIMARY KEY,user_id INTEGER,signal_id TEXT,day TEXT,UNIQUE(user_id,signal_id));
-CREATE TABLE IF NOT EXISTS vip_requests(id INTEGER PRIMARY KEY,user_id INTEGER,status TEXT DEFAULT 'PENDING',created TEXT);`);
+
+// ---- Base de dados ----
+// Com DATABASE_URL (Postgres do Neon, grátis e persistente): contas, sessões,
+// pedidos VIP e desbloqueios ficam guardados para sempre, mesmo que o Render
+// adormeça/reinicie. Sem DATABASE_URL: SQLite local (só para testes).
+// O Neon é acedido pelo protocolo SQL-over-HTTP dele (POST /sql) com fetch,
+// por isso não é preciso instalar drivers nem mudar o build no Render.
+const DATABASE_URL=(process.env.DATABASE_URL||'').trim();
+const usePg=/^postgres(ql)?:\/\//.test(DATABASE_URL);
+let sqlite=null;
+if(!usePg){
+ const DB_PATH=process.env.DATABASE_PATH||path.join(root,'data.db');
+ fs.mkdirSync(path.dirname(DB_PATH),{recursive:true});
+ sqlite=new DatabaseSync(DB_PATH);
+}
+function neonEndpoint(){
+ if(process.env.NEON_HTTP_ENDPOINT)return process.env.NEON_HTTP_ENDPOINT; // só para testes
+ const host=new URL(DATABASE_URL).hostname.replace('-pooler',''); // HTTP exige host sem -pooler
+ return `https://${host}/sql`;
+}
+async function pgQuery(sql,params){
+ const r=await fetch(neonEndpoint(),{method:'POST',
+  headers:{'Content-Type':'application/json','Neon-Connection-String':DATABASE_URL},
+  body:JSON.stringify({query:sql,params}),signal:AbortSignal.timeout(15000)});
+ const j=await r.json().catch(()=>({}));
+ if(!r.ok){const e=new Error(j.message||`Neon HTTP ${r.status}`);e.code=j.code;throw e}
+ return j.rows||[];
+}
+// q(sqlCom?, params) -> linhas. Converte ? para $1,$2... no Postgres.
+async function q(sql,params=[]){
+ if(usePg){let i=0;return pgQuery(sql.replace(/\?/g,()=>'$'+(++i)),params)}
+ const st=sqlite.prepare(sql);
+ return /^\s*select/i.test(sql)?st.all(...params):(st.run(...params),[]);
+}
+const SCHEMA_PG=[
+ `CREATE TABLE IF NOT EXISTS users(id SERIAL PRIMARY KEY,name TEXT,email TEXT UNIQUE,password TEXT,role TEXT DEFAULT 'FREE',status TEXT DEFAULT 'ACTIVE',created TEXT)`,
+ `CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,created TEXT)`,
+ `CREATE TABLE IF NOT EXISTS unlocks(id SERIAL PRIMARY KEY,user_id INTEGER,signal_id TEXT,day TEXT,UNIQUE(user_id,signal_id))`,
+ `CREATE TABLE IF NOT EXISTS vip_requests(id SERIAL PRIMARY KEY,user_id INTEGER,status TEXT DEFAULT 'PENDING',created TEXT)`];
+const SCHEMA_SQLITE=SCHEMA_PG.map(s=>s.replace('SERIAL PRIMARY KEY','INTEGER PRIMARY KEY'));
+let initDone=null;
+function initDb(){
+ if(!initDone)initDone=(async()=>{for(const s of(usePg?SCHEMA_PG:SCHEMA_SQLITE))await q(s)})()
+  .catch(e=>{initDone=null;throw e});
+ return initDone;
+}
+console.log(usePg?'BLACK DIAMOND: base de dados Neon (persistente)':'BLACK DIAMOND: SQLite local (sem DATABASE_URL)');
+
 const hashPw=p=>{const s=crypto.randomBytes(16).toString('hex');return s+':'+crypto.scryptSync(p,s,64).toString('hex')};
-const checkPw=(p,h)=>{const[s,x]=h.split(':');return crypto.timingSafeEqual(Buffer.from(x,'hex'),crypto.scryptSync(p,s,64))};
+const checkPw=(p,h)=>{try{const[s,x]=String(h).split(':');return crypto.timingSafeEqual(Buffer.from(x,'hex'),crypto.scryptSync(p,s,64))}catch{return false}};
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:process.env.TIMEZONE||'Europe/Lisbon'}).format(new Date());
 const json=(res,code,obj)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(obj))};
 const body=req=>new Promise(r=>{let d='';req.on('data',c=>d+=c);req.on('end',()=>{try{r(JSON.parse(d||'{}'))}catch{r({})}})});
-function user(req){const t=(req.headers.cookie||'').match(/bd_session=([^;]+)/)?.[1];if(!t)return null;
+async function user(req){const t=(req.headers.cookie||'').match(/bd_session=([^;]+)/)?.[1];if(!t)return null;
  const th=crypto.createHash('sha256').update(t).digest('hex');
- return db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?').get(th)||null}
+ const rows=await q('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?',[th]);
+ return rows[0]||null}
 const pub=u=>u&&({id:u.id,name:u.name,email:u.email,role:u.role,status:u.status});
 const limit=u=>u.role==='VIP'||u.role==='ADMIN'?10:2;
-const usedToday=u=>db.prepare('SELECT COUNT(*) n FROM unlocks WHERE user_id=? AND day=?').get(u.id,day()).n;
+async function usedToday(u){const rows=await q('SELECT COUNT(*) n FROM unlocks WHERE user_id=? AND day=?',[u.id,day()]);return Number(rows[0]?.n||0)}
 
 // ---- Market data: free public sources, no invented prices ----
 const cache=new Map();
@@ -60,42 +102,45 @@ const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.jpg'
 export const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://x'),p=url.pathname;
  try{
+  if(p.startsWith('/api/'))await initDb();
   if(p==='/api/register'&&req.method==='POST'){const{name,email,password}=await body(req);
    if(!name||!/@/.test(email||'')||(password||'').length<8)return json(res,400,{error:'Nome, e-mail válido e palavra-passe com 8+ caracteres.'});
    const role=email.toLowerCase()===ADMIN?'ADMIN':'FREE';
-   try{db.prepare('INSERT INTO users(name,email,password,role,created) VALUES(?,?,?,?,?)').run(name,email.toLowerCase(),hashPw(password),role,new Date().toISOString())}
-   catch{return json(res,409,{error:'E-mail já registado.'})}
+   try{await q('INSERT INTO users(name,email,password,role,created) VALUES(?,?,?,?,?)',[name,email.toLowerCase(),hashPw(password),role,new Date().toISOString()])}
+   catch(e){if(e.code==='23505'||/unique|duplicate/i.test(e.message))return json(res,409,{error:'E-mail já registado.'});throw e}
    return json(res,201,{ok:true,message:'Conta criada. Faz login.'})}
   if(p==='/api/login'&&req.method==='POST'){const{email,password}=await body(req);
-   const u=db.prepare('SELECT * FROM users WHERE email=?').get((email||'').toLowerCase());
+   const u=(await q('SELECT * FROM users WHERE email=?',[(email||'').toLowerCase()]))[0];
    if(!u||!checkPw(password||'',u.password))return json(res,401,{error:'E-mail ou palavra-passe errados.'});
    if(u.status==='SUSPENDED')return json(res,403,{error:'Conta suspensa. Contacta @leotenx no Telegram.'});
    const t=crypto.randomBytes(32).toString('hex');
-   db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(crypto.createHash('sha256').update(t).digest('hex'),u.id,new Date().toISOString());
+   await q('INSERT INTO sessions VALUES(?,?,?)',[crypto.createHash('sha256').update(t).digest('hex'),u.id,new Date().toISOString()]);
    res.writeHead(200,{'Content-Type':'application/json','Set-Cookie':`bd_session=${t}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000`});
    return res.end(JSON.stringify({user:pub(u)}))}
-  if(p==='/api/logout'){res.writeHead(200,{'Content-Type':'application/json','Set-Cookie':'bd_session=; Path=/; Max-Age=0'});return res.end('{"ok":true}')}
-  if(p==='/api/me'){const u=user(req);return json(res,200,{user:pub(u),usedToday:u?usedToday(u):0,limit:u?limit(u):2})}
+  if(p==='/api/logout'){const t=(req.headers.cookie||'').match(/bd_session=([^;]+)/)?.[1];
+   if(t)await q('DELETE FROM sessions WHERE token=?',[crypto.createHash('sha256').update(t).digest('hex')]).catch(()=>{});
+   res.writeHead(200,{'Content-Type':'application/json','Set-Cookie':'bd_session=; Path=/; Max-Age=0'});return res.end('{"ok":true}')}
+  if(p==='/api/me'){const u=await user(req);return json(res,200,{user:pub(u),usedToday:u?await usedToday(u):0,limit:u?limit(u):2})}
   if(p==='/api/market'){return json(res,200,{signals:await signals(),at:new Date().toISOString()})}
-  if(p==='/api/unlock'&&req.method==='POST'){const u=user(req);if(!u)return json(res,401,{error:'Faz login primeiro.'});
+  if(p==='/api/unlock'&&req.method==='POST'){const u=await user(req);if(!u)return json(res,401,{error:'Faz login primeiro.'});
    const{signalId}=await body(req);
-   const already=db.prepare('SELECT 1 FROM unlocks WHERE user_id=? AND signal_id=?').get(u.id,signalId);
-   if(!already&&usedToday(u)>=limit(u))return json(res,403,{error:u.role==='FREE'?'Limite FREE atingido: 2 sinais/dia. VIP vitalício 160 € dá 10/dia.':'Limite VIP atingido: 10 sinais/dia.'});
-   if(!already)db.prepare('INSERT INTO unlocks(user_id,signal_id,day) VALUES(?,?,?)').run(u.id,signalId,day());
+   const already=(await q('SELECT 1 AS x FROM unlocks WHERE user_id=? AND signal_id=?',[u.id,signalId]))[0];
+   if(!already&&await usedToday(u)>=limit(u))return json(res,403,{error:u.role==='FREE'?'Limite FREE atingido: 2 sinais/dia. VIP vitalício 160 € dá 10/dia.':'Limite VIP atingido: 10 sinais/dia.'});
+   if(!already)await q('INSERT INTO unlocks(user_id,signal_id,day) VALUES(?,?,?)',[u.id,signalId,day()]);
    const all=await signals();const sig=all.find(s=>s.id===signalId);
    if(!sig)return json(res,404,{error:'Sinal já não está ativo. Atualiza a página.'});
-   return json(res,200,{signal:sig,usedToday:usedToday(u),limit:limit(u)})}
-  if(p==='/api/vip-request'&&req.method==='POST'){const u=user(req);if(!u)return json(res,401,{error:'Faz login primeiro.'});
-   db.prepare('INSERT INTO vip_requests(user_id,created) VALUES(?,?)').run(u.id,new Date().toISOString());
+   return json(res,200,{signal:sig,usedToday:await usedToday(u),limit:limit(u)})}
+  if(p==='/api/vip-request'&&req.method==='POST'){const u=await user(req);if(!u)return json(res,401,{error:'Faz login primeiro.'});
+   await q('INSERT INTO vip_requests(user_id,created) VALUES(?,?)',[u.id,new Date().toISOString()]);
    return json(res,201,{ok:true,message:'Pedido registado. Envia 160 € para Revolut @leomonde e fala com @leotenx no Telegram. O VIP só ativa após confirmação manual.'})}
-  if(p.startsWith('/api/admin/')){const u=user(req);if(!u||u.role!=='ADMIN')return json(res,403,{error:'Só administrador.'});
-   if(p==='/api/admin/users')return json(res,200,{users:db.prepare('SELECT id,name,email,role,status,created FROM users ORDER BY id DESC').all(),
-     requests:db.prepare("SELECT r.id,r.status,r.created,u.name,u.email FROM vip_requests r JOIN users u ON u.id=r.user_id ORDER BY r.id DESC").all()});
+  if(p.startsWith('/api/admin/')){const u=await user(req);if(!u||u.role!=='ADMIN')return json(res,403,{error:'Só administrador.'});
+   if(p==='/api/admin/users')return json(res,200,{users:await q('SELECT id,name,email,role,status,created FROM users ORDER BY id DESC'),
+     requests:await q("SELECT r.id,r.status,r.created,u.name,u.email FROM vip_requests r JOIN users u ON u.id=r.user_id ORDER BY r.id DESC")});
    const b=await body(req);
-   if(p==='/api/admin/set-role'){db.prepare('UPDATE users SET role=? WHERE id=?').run(b.role,b.userId);
-    if(b.role==='VIP')db.prepare("UPDATE vip_requests SET status='APPROVED' WHERE user_id=?").run(b.userId);
+   if(p==='/api/admin/set-role'){await q('UPDATE users SET role=? WHERE id=?',[b.role,b.userId]);
+    if(b.role==='VIP')await q("UPDATE vip_requests SET status='APPROVED' WHERE user_id=?",[b.userId]);
     return json(res,200,{ok:true})}
-   if(p==='/api/admin/set-status'){db.prepare('UPDATE users SET status=? WHERE id=?').run(b.status,b.userId);return json(res,200,{ok:true})}
+   if(p==='/api/admin/set-status'){await q('UPDATE users SET status=? WHERE id=?',[b.status,b.userId]);return json(res,200,{ok:true})}
   }
   // static
   // flat: estáticos na raiz, só whitelist (nunca servir server.js, data.db, .env)
@@ -106,4 +151,7 @@ export const server=http.createServer(async(req,res)=>{
   res.writeHead(200,{'Content-Type':mime[path.extname(fp)]||'application/octet-stream'});fs.createReadStream(fp).pipe(res);
  }catch(e){json(res,500,{error:e.message})}
 });
-if(process.argv[1]===fileURLToPath(import.meta.url))server.listen(PORT,()=>console.log(`BLACK DIAMOND em http://localhost:${PORT}`));
+if(process.argv[1]===fileURLToPath(import.meta.url)){
+ initDb().catch(e=>console.error('Erro a preparar a base de dados:',e.message));
+ server.listen(PORT,()=>console.log(`BLACK DIAMOND em http://localhost:${PORT}`));
+}
