@@ -25,3 +25,11 @@ services:
         value: "@Tenxinvestpublic"
       - key: TELEGRAM_POLL_SECONDS
         value: "60"
+      # Canal VIP privado Telegram: ID numérico do canal (começa por -100).
+      # sync: false = colas o ID só no dashboard do Render (Environment).
+      # Sem ele, convites/sinais VIP no Telegram ficam desligados.
+      - key: TELEGRAM_VIP_CHANNEL_ID
+        sync: false
+      # Avisos TP1/TP2/TP3/SL: intervalo (segundos) de vigilância do preço.
+      - key: TELEGRAM_VIP_MONITOR_SECONDS
+        value: "60"

@@ -30,17 +30,18 @@ canvas{width:100%;height:150px;background:#000;border-radius:8px}table{width:100
 <button onclick="register()">Registar</button> <button class="ghost" onclick="login()">Login</button><p id="authMsg"></p></section>
 
 <section id="dash" class="card hidden"><h2>Dashboard</h2><p id="dashInfo"></p>
+<p id="vipInvite" class="hidden"></p>
 <p><a href="https://t.me/Tenxinvestpublic" target="_blank" rel="noopener">📲 Telegram FREE — Tenxinvestpublic</a> ·
 Suporte: <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx</a></p></section>
 
-<section id="admin" class="card hidden"><h2>👑 Admin — pedidos VIP e utilizadores</h2><div id="adminBox">A carregar…</div></section>
+<section id="admin" class="card hidden"><h2>👑 Admin — pedidos VIP e utilizadores</h2><p id="adminMsg"></p><div id="adminBox">A carregar…</div></section>
 
-<h2 id="sinais">Sinais XAU/USD &amp; BTC/USD</h2><p class="muted">FREE: 2 sinais/dia · VIP: 10 sinais/dia. Clica em “Desbloquear” num sinal. Confidence score é uma pontuação técnica documentada — não é probabilidade de lucro.</p>
+<h2 id="sinais">Sinais XAU/USD &amp; BTC/USD</h2><p class="muted">FREE: 2 sinais/dia · VIP: 15 sinais/dia. Clica em “Desbloquear” num sinal. Confidence score é uma pontuação técnica documentada — não é probabilidade de lucro.</p>
 <div class="grid" id="signals"></div>
 
 <h2 id="planos">Planos</h2><div class="grid">
 <div class="card"><h3>FREE</h3><p>2 sinais por dia<br>Dashboard + mercados XAU/USD e BTC/USD<br>Telegram FREE</p><button onclick="show('auth')">JOIN FREE</button></div>
-<div class="card"><h3>💎 VIP VITALÍCIO — 160 €</h3><p>Pagamento único. 10 sinais por dia, para sempre.<br>
+<div class="card"><h3>💎 VIP VITALÍCIO — 160 €</h3><p>Pagamento único. 15 trades por dia, para sempre.<br>
 1. Envia <b>160 €</b> na Revolut para <b>@leomonde</b><br>2. Fala com <a href="https://t.me/leotenx">@leotenx</a> no Telegram<br>
 3. O VIP ativa após confirmação manual do pagamento.</p><button onclick="vipRequest()">Pedir ativação VIP</button><p id="vipMsg"></p></div></div>
 
@@ -57,6 +58,9 @@ async function refreshMe(){const d=await api('/api/me');me=d.user;
  $('who').textContent=me?`${me.name} · ${me.role} · ${d.usedToday}/${d.limit} hoje`:'';
  $('logoutBtn').classList.toggle('hidden',!me);$('dash').classList.toggle('hidden',!me);
  if(me)$('dashInfo').textContent=`Bem-vindo, ${me.name}. Plano ${me.role}. Sinais usados hoje: ${d.usedToday} de ${d.limit}.`;
+ // Convite único do canal VIP privado: só aparece a VIP aceites.
+ $('vipInvite').classList.toggle('hidden',!d.vipInviteLink);
+ if(d.vipInviteLink)$('vipInvite').innerHTML='💎 <a href="'+esc(d.vipInviteLink)+'" target="_blank" rel="noopener">Entrar no canal VIP privado no Telegram</a> <span class="muted">(link único, só para ti — não partilhes)</span>';
  const isAdmin=!!(me&&me.role==='ADMIN');
  $('adminLink').classList.toggle('hidden',!isAdmin);
  $('admin').classList.toggle('hidden',!isAdmin);
@@ -88,9 +92,18 @@ async function loadAdmin(){try{const d=await api('/api/admin/users');
  $('adminBox').innerHTML='<h3>⏳ Pedidos VIP pendentes</h3>'+(pend.map(r=>`<p>${esc(r.name)} (${esc(r.email)}) <button onclick="setRole(${r.user_id},'VIP')">✅ Aceitar / Ativar VIP</button></p>`).join('')||'<p class="muted">Sem pedidos pendentes. Quando alguém pedir VIP, aparece aqui.</p>')+
  (done.length?'<h3>Pedidos tratados</h3>'+done.map(r=>`<p class="muted">${esc(r.name)} (${esc(r.email)}) — ${esc(r.status)}</p>`).join(''):'')+
  '<h3>Utilizadores</h3>'+d.users.map(u=>`<p>${esc(u.name)} · ${esc(u.email)} · <b>${esc(u.role)}</b> · ${esc(u.status)}`+
- (u.role==='ADMIN'?' 👑':` <button onclick="setRole(${u.id},'VIP')">Ativar VIP</button> <button class="ghost" onclick="setRole(${u.id},'FREE')">FREE</button>`)+'</p>').join('');
+ (u.role==='ADMIN'?' 👑':` <button onclick="setRole(${u.id},'VIP')">Ativar VIP</button> <button class="ghost" onclick="setRole(${u.id},'FREE')">FREE</button>`)+
+ (u.role==='VIP'?` <button class="ghost" onclick="vipInvite(${u.id})">Gerar convite canal VIP</button>`:'')+
+ (u.invite_link?`<br><span class="muted">Convite canal VIP: <a href="${esc(u.invite_link)}" target="_blank" rel="noopener">${esc(u.invite_link)}</a></span>`:'')+'</p>').join('');
  }catch(e){$('adminBox').textContent=e.message}}
-async function setRole(userId,role){try{await api('/api/admin/set-role','POST',{userId,role});await loadAdmin();refreshMe()}catch(e){$('adminBox').textContent=e.message}}
+async function setRole(userId,role){try{const d=await api('/api/admin/set-role','POST',{userId,role});
+ if(role==='VIP')$('adminMsg').innerHTML=d.vipInviteLink
+  ?'✅ VIP ativado. Envia este convite único do canal VIP ao cliente: <a href="'+esc(d.vipInviteLink)+'" target="_blank" rel="noopener">'+esc(d.vipInviteLink)+'</a> (também fica no dashboard dele)'
+  :'✅ VIP ativado no site. '+(d.vipChannelConfigured?'Convite do canal VIP falhou: '+esc(d.vipInviteError||'')+' — usa “Gerar convite canal VIP”.':'Canal VIP Telegram ainda não configurado (falta TELEGRAM_VIP_CHANNEL_ID no Render).');
+ await loadAdmin();refreshMe()}catch(e){$('adminBox').textContent=e.message}}
+async function vipInvite(userId){try{const d=await api('/api/admin/vip-invite','POST',{userId});
+ $('adminMsg').innerHTML='💎 Convite único do canal VIP: <a href="'+esc(d.vipInviteLink)+'" target="_blank" rel="noopener">'+esc(d.vipInviteLink)+'</a> — envia ao cliente (também fica no dashboard dele).';
+ await loadAdmin()}catch(e){$('adminMsg').textContent=e.message}}
 refreshMe();loadMarket();setInterval(loadMarket,120000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
 </script></body></html>

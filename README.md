@@ -1,6 +1,6 @@
 # 💎 BLACK DIAMOND — NOT EVERYONE GETS ACCESS
 
-Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), 10 sinais/dia.
+Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), 15 sinais/dia.
 Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 
 ## Stack (e porquê)
@@ -28,7 +28,7 @@ Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 ```bash
 cd black-diamond
 npm start        # http://localhost:3000
-npm test         # testes do motor de sinais e do bot copiador (sem token real)
+npm test         # testes do motor, bot copiador e canal VIP (sem token real)
 ```
 
 ## Variáveis de ambiente
@@ -75,7 +75,37 @@ Menções a `@joaoten` nas mensagens copiadas são substituídas por `@leotenx`
 ## Como funciona o VIP
 1. A pessoa regista-se, clica “Pedir ativação VIP” e envia 160 € na Revolut para **@leomonde**.
 2. Fala contigo em @leotenx. Confirmas o pagamento.
-3. No painel Admin, clicas **Ativar VIP** — só então abre a área VIP (10 sinais/dia, vitalício).
+3. No painel Admin, clicas **Ativar VIP** — só então abre a área VIP (15 sinais/dia, vitalício).
+
+## Canal VIP privado no Telegram (opcional)
+Com `TELEGRAM_BOT_TOKEN` + `TELEGRAM_VIP_CHANNEL_ID` (ID `-100...` do canal
+privado) no Render, o `telegram-vip.js`:
+- gera um **convite único** (`createChatInviteLink`, `member_limit=1`, 7 dias)
+  quando o admin aceita um VIP — mostrado no painel Admin e no dashboard do
+  cliente; sem aceitação, nenhum link. Despromover revoga o convite por usar.
+- publica **até 15 sinais VIP/dia** no canal privado (de hora a hora,
+  08:00–22:00 Europe/Lisbon, janela de retry de 55 min por horário), gerados
+  pelo mesmo motor/fontes reais do site, com Entry/SL/TP1-TP3/razões e
+  aviso de risco. Fonte indisponível = não publica
+  (nunca inventa). Deduplicação persistente (`telegram_vip_posts`) e convites
+  em `vip_invites`, na mesma BD Neon/SQLite.
+- **avisos TP1/TP2/TP3/SL**: cada operação publicada fica guardada
+  (`telegram_vip_trades`, com o `message_id`) e o preço real é vigiado a cada
+  60s (`TELEGRAM_VIP_MONITOR_SECONDS`, mesmas fontes do site). Ao tocar cada
+  TP avisa uma única vez, em reply à operação; TP3/SL fecham com
+  "⏳ À espera de novo sinal". Estado persistente (reinícios não duplicam),
+  fonte indisponível não dispara, ouro fechado ao fim de semana não dispara
+  (BTC 24/7). Sem promessas de lucro; aviso de risco na abertura.
+- o canal público continua só com FREE (copiador); os VIP nunca vão lá.
+- sem o ID do canal, fica desligado sem partir o site. O bot tem de ser admin
+  do canal privado com publicar + convidar utilizadores.
+- `TELEGRAM_VIP_PUBLISH=0` desliga só a publicação automática (convites ficam).
+- Guia passo a passo: `GUIA-CANAL-VIP.md`.
+
+⚠️ Render grátis adormece sem visitas: um sinal pode atrasar dentro da janela
+de 55 min ou falhar esse horário, e um aviso TP/SL pode atrasar até o site
+acordar — nunca duplica nem inventa preços. O preço das fontes públicas pode
+diferir ligeiramente do da corretora.
 
 ## Aviso de risco
 BLACK DIAMOND provides market analysis and educational trading information. Trading financial instruments involves substantial risk and may result in the loss of capital. All trading decisions are made at the user’s own responsibility. Past performance does not guarantee future results. BLACK DIAMOND does not guarantee profits or trading success.

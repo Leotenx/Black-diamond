@@ -2,6 +2,7 @@ import http from 'node:http';import fs from 'node:fs';import path from 'node:pat
 import crypto from 'node:crypto';import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';import {analyze} from './indicators.js';
 import {startTelegramCopier} from './telegram-copier.js';
+import {createTelegramVip} from './telegram-vip.js';
 const root=path.dirname(fileURLToPath(import.meta.url)); // flat: tudo na raiz
 const PORT=process.env.PORT||3000, ADMIN=(process.env.ADMIN_EMAIL||'Yakusaladeira6@hotmail.com').toLowerCase();
 
@@ -68,7 +69,7 @@ async function user(req){const t=(req.headers.cookie||'').match(/bd_session=([^;
   await q("UPDATE users SET role='ADMIN' WHERE id=?",[u.id]);u.role='ADMIN'}
  return u}
 const pub=u=>u&&({id:u.id,name:u.name,email:u.email,role:u.role,status:u.status});
-const limit=u=>u.role==='VIP'||u.role==='ADMIN'?10:2;
+const limit=u=>u.role==='VIP'||u.role==='ADMIN'?15:2;
 async function usedToday(u){const rows=await q('SELECT COUNT(*) n FROM unlocks WHERE user_id=? AND day=?',[u.id,day()]);return Number(rows[0]?.n||0)}
 
 // ---- Market data: free public sources, no invented prices ----
@@ -105,6 +106,25 @@ async function signals(){
  }
  return out;
 }
+// Canal VIP privado Telegram: convite único ao aceitar VIP + até 15 sinais
+// VIP/dia automáticos (de hora a hora, 08:00–22:00 Europe/Lisbon). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
+// no Render; sem eles fica desligado sem partir o site. O público continua
+// só com FREE (copiador). getSignal usa o mesmo motor/fontes reais do site:
+// se a fonte falhar, lança e nada é publicado (nunca sinal inventado).
+async function vipSignal(asset,tf){
+ const{candles:cs,source}=await candles(asset,tf);
+ return{...analyze(asset,tf,cs),source};
+}
+// Preço real atual (último fecho 15m das mesmas fontes públicas) para os
+// avisos TP1/TP2/TP3/SL das operações VIP. Fonte falhou = lança, e nenhum
+// aviso dispara com preço inventado.
+async function vipPrice(asset){
+ const{candles:cs,source}=await candles(asset,'15m');
+ const price=cs.at(-1)?.c;
+ if(!Number.isFinite(price)||price<=0)throw new Error('Preço indisponível neste momento');
+ return{price,source};
+}
+const telegramVip=createTelegramVip({q,env:process.env,getSignal:vipSignal,getPrice:vipPrice});
 const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.jpg':'image/jpeg','.png':'image/png','.json':'application/json','.webmanifest':'application/manifest+json'};
 export const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://x'),p=url.pathname;
@@ -129,12 +149,16 @@ export const server=http.createServer(async(req,res)=>{
   if(p==='/api/logout'){const t=(req.headers.cookie||'').match(/bd_session=([^;]+)/)?.[1];
    if(t)await q('DELETE FROM sessions WHERE token=?',[crypto.createHash('sha256').update(t).digest('hex')]).catch(()=>{});
    res.writeHead(200,{'Content-Type':'application/json','Set-Cookie':'bd_session=; Path=/; Max-Age=0'});return res.end('{"ok":true}')}
-  if(p==='/api/me'){const u=await user(req);return json(res,200,{user:pub(u),usedToday:u?await usedToday(u):0,limit:u?limit(u):2})}
+  if(p==='/api/me'){const u=await user(req);
+   // Link único do canal VIP só para quem já é VIP/ADMIN (aceite e pago).
+   const vipInviteLink=u&&(u.role==='VIP'||u.role==='ADMIN')?await telegramVip.getInviteForUser(u.id):null;
+   return json(res,200,{user:pub(u),usedToday:u?await usedToday(u):0,limit:u?limit(u):2,
+    vipInviteLink,vipChannelConfigured:telegramVip.enabled})}
   if(p==='/api/market'){return json(res,200,{signals:await signals(),at:new Date().toISOString()})}
   if(p==='/api/unlock'&&req.method==='POST'){const u=await user(req);if(!u)return json(res,401,{error:'Faz login primeiro.'});
    const{signalId}=await body(req);
    const already=(await q('SELECT 1 AS x FROM unlocks WHERE user_id=? AND signal_id=?',[u.id,signalId]))[0];
-   if(!already&&await usedToday(u)>=limit(u))return json(res,403,{error:u.role==='FREE'?'Limite FREE atingido: 2 sinais/dia. VIP vitalício 160 € dá 10/dia.':'Limite VIP atingido: 10 sinais/dia.'});
+   if(!already&&await usedToday(u)>=limit(u))return json(res,403,{error:u.role==='FREE'?'Limite FREE atingido: 2 sinais/dia. VIP vitalício 160 € dá 15/dia.':'Limite VIP atingido: 15 sinais/dia.'});
    if(!already)await q('INSERT INTO unlocks(user_id,signal_id,day) VALUES(?,?,?)',[u.id,signalId,day()]);
    const all=await signals();const sig=all.find(s=>s.id===signalId);
    if(!sig)return json(res,404,{error:'Sinal já não está ativo. Atualiza a página.'});
@@ -143,7 +167,9 @@ export const server=http.createServer(async(req,res)=>{
    await q('INSERT INTO vip_requests(user_id,created) VALUES(?,?)',[u.id,new Date().toISOString()]);
    return json(res,201,{ok:true,message:'Pedido registado. Envia 160 € para Revolut @leomonde e fala com @leotenx no Telegram. O VIP só ativa após confirmação manual.'})}
   if(p.startsWith('/api/admin/')){const u=await user(req);if(!u||u.role!=='ADMIN')return json(res,403,{error:'Só administrador.'});
-   if(p==='/api/admin/users')return json(res,200,{users:await q('SELECT id,name,email,role,status,created FROM users ORDER BY id DESC'),
+   if(p==='/api/admin/users')return json(res,200,{vipChannelConfigured:telegramVip.enabled,
+     users:await q('SELECT u.id,u.name,u.email,u.role,u.status,u.created,i.invite_link FROM users u LEFT JOIN vip_invites i ON i.user_id=u.id ORDER BY u.id DESC')
+      .catch(()=>q('SELECT id,name,email,role,status,created FROM users ORDER BY id DESC')),
      requests:await q("SELECT r.id,r.user_id,r.status,r.created,u.name,u.email FROM vip_requests r JOIN users u ON u.id=r.user_id ORDER BY r.id DESC")});
    const b=await body(req);
    if(p==='/api/admin/set-role'){
@@ -153,8 +179,26 @@ export const server=http.createServer(async(req,res)=>{
     if(target.email.toLowerCase()===ADMIN||target.role==='ADMIN')
      return json(res,400,{error:'O administrador não pode ser despromovido.'});
     await q('UPDATE users SET role=? WHERE id=?',[b.role,b.userId]);
-    if(b.role==='VIP')await q("UPDATE vip_requests SET status='APPROVED' WHERE user_id=?",[b.userId]);
+    if(b.role==='VIP'){await q("UPDATE vip_requests SET status='APPROVED' WHERE user_id=?",[b.userId]);
+     // Aceite = pagamento confirmado pelo admin: gera o convite único do
+     // canal VIP privado e devolve-o para o admin enviar ao cliente (fica
+     // também guardado para o cliente ver no dashboard). Se o Telegram
+     // falhar, o VIP fica ativo na mesma e o admin pode gerar outra vez.
+     const invite=await telegramVip.createInviteForUser({...target,role:'VIP'});
+     return json(res,200,{ok:true,vipInviteLink:invite.link||null,
+      vipChannelConfigured:telegramVip.enabled,vipInviteError:invite.ok?null:invite.error})}
+    // Despromoção: revoga o convite guardado ainda não usado.
+    await telegramVip.revokeInviteForUser(b.userId);
     return json(res,200,{ok:true})}
+   if(p==='/api/admin/vip-invite'){
+    const target=(await q('SELECT * FROM users WHERE id=?',[b.userId]))[0];
+    if(!target)return json(res,404,{error:'Utilizador não encontrado.'});
+    if(target.role!=='VIP'&&target.role!=='ADMIN')
+     return json(res,400,{error:'Só utilizadores VIP aceites recebem convite do canal privado.'});
+    const invite=await telegramVip.createInviteForUser(target);
+    if(!invite.ok)return json(res,invite.configured?502:503,
+     {error:invite.error||'Não consegui gerar o convite VIP.',vipChannelConfigured:telegramVip.enabled});
+    return json(res,200,{ok:true,vipInviteLink:invite.link,vipChannelConfigured:true})}
    if(p==='/api/admin/set-status'){await q('UPDATE users SET status=? WHERE id=?',[b.status,b.userId]);return json(res,200,{ok:true})}
   }
   // static
@@ -180,4 +224,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   console.log('[bot-copiador] desligado: TELEGRAM_BOT_TOKEN não definido. '+
    'O site funciona normalmente; cola o token no Render (Environment) para ativar.');
  }
+ // Canal VIP privado: arranca sempre (regista aviso se faltar token/ID).
+ try{telegramVip.start()}
+ catch(e){console.error('Canal VIP Telegram não arrancou (site continua):',e.message)}
 }
