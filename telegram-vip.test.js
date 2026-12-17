@@ -9,7 +9,8 @@ import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import {
   createTelegramVip, parseVipChannelId, vipSlotFor, formatVipSignal, VIP_SLOTS,
-  SLOT_WINDOW_MINUTES, assessVipMoment, VIP_MIN_CONFIDENCE, VIP_DAILY_LIMIT,
+  SLOT_WINDOW_MINUTES, assessVipMoment, assessActiveExposure,
+  VIP_MIN_CONFIDENCE, VIP_DAILY_LIMIT, VIP_RSI_BUY_MAX, VIP_RSI_SELL_MIN,
 } from './telegram-vip.js';
 
 const CHANNEL_ID = '-1001234567890';
@@ -55,7 +56,9 @@ const fakeSignal = (id = 'XAUUSD-30m-1-BUY') => ({
   takeProfit2: 2671.3, takeProfit3: 2681.7, riskReward: '1:1 / 1:2 / 1:3',
   confidenceScore: 80, score: 60,
   indicators: { ema9: 2649, ema21: 2645, ema50: 2640, rsi: 58.2, macdHist: 1.2,
+                atr: 6.5, ema21DistanceAtr: 0.85, candleBodyAtr: 0.3,
                 structure: 'Bullish HH/HL' },
+  higherTimeframe: { timeframe: '4h', trend: 'bullish' },
   reasons: ['EMA 9 > 21 > 50 (tendência de alta)', 'Preço acima da EMA 50',
             'MACD acima da linha de sinal', 'RSI 58.2 em força compradora',
             'Estrutura bullish: máximos e mínimos ascendentes (HH/HL)'],
@@ -174,7 +177,13 @@ test('convite único: member_limit=1, guardado e legível para o dashboard', asy
 
 test('publicação VIP deduplicada: mesmo horário não repete, horário seguinte publica', async () => {
   let n = 0;
-  const { vip, bot } = makeVip({ getSignal: async () => fakeSignal(`SIG-${++n}`) });
+  const { vip, bot } = makeVip({ getSignal: async () => {
+    const base = fakeSignal(`SIG-${++n}`); const off = (n - 1) * 40;
+    return { ...base, entry: base.entry + off, stopLoss: base.stopLoss + off,
+             takeProfit1: base.takeProfit1 + off,
+             takeProfit2: base.takeProfit2 + off,
+             takeProfit3: base.takeProfit3 + off };
+  } });
   const first = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
   assert.equal(first.posted, true);
   const again = await vip.publishDue(new Date('2026-12-16T08:40:00Z'));
@@ -264,6 +273,141 @@ test('momento certo: confiança alta não chega sem tendência, com RSI extremo 
   // Fallback pelas razões técnicas (sem indicadores numéricos).
   const fromReasons = { ...fakeSignal('SIG-RAZOES'), indicators: {} };
   assert.equal(assessVipMoment(fromReasons).ok, true);
+});
+
+test('profissional: BUY com RSI 72.1 fica retido; após pullback (RSI 68) publica na mesma janela', async () => {
+  assert.equal(VIP_RSI_BUY_MAX, 70);
+  assert.equal(VIP_RSI_SELL_MIN, 30);
+  // Operação real das 05:00 de 17/12/2026: BTC 30m BUY, RSI 72.1,
+  // estrutura bullish + FVG — antes abria, agora espera pullback.
+  const late = { ...fakeSignal('BTCUSD-30m-0500-BUY'), asset: 'BTCUSD',
+    entry: 44960.1, stopLoss: 44424.8, takeProfit1: 45495.4,
+    takeProfit2: 46030.8, takeProfit3: 46566.1,
+    indicators: { ema9: 44850, ema21: 44600, ema50: 44200, rsi: 72.1,
+                  macdHist: 25, atr: 334.6, ema21DistanceAtr: 1.08,
+                  candleBodyAtr: 0.4, structure: 'Bullish HH/HL', fvg: 'bullish' },
+    reasons: ['EMA 9 > 21 > 50 (tendência de alta)',
+              'RSI 72.1 em zona extrema — cautela',
+              'Estrutura bullish: máximos e mínimos ascendentes (HH/HL)',
+              'Fair Value Gap bullish recente'] };
+  const held = assessVipMoment(late);
+  assert.equal(held.ok, false);
+  assert.match(held.reasons.join(';'), /RSI 72\.1 acima de 70/);
+  let signal = late;
+  const { vip, bot } = makeVip({ getSignal: async () => signal });
+  const r1 = await vip.publishDue(new Date('2026-12-17T05:05:00Z'));
+  assert.equal(r1.skipped, 'not-right-moment');
+  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0);
+  // Pullback dentro da janela: RSI arrefece para 68 e publica no mesmo slot.
+  signal = { ...late, id: 'BTCUSD-30m-0520-BUY',
+             indicators: { ...late.indicators, rsi: 68 } };
+  assert.equal(assessVipMoment(signal).ok, true);
+  const r2 = await vip.publishDue(new Date('2026-12-17T05:20:00Z'));
+  assert.equal(r2.posted, true);
+  // Limites simétricos: BUY RSI 70 passa, SELL RSI 30 passa, SELL 29 não.
+  const buy70 = { ...fakeSignal('SIG-BUY70'),
+    indicators: { ...fakeSignal().indicators, rsi: 70 } };
+  assert.equal(assessVipMoment(buy70).ok, true);
+  const sellBase = { ...fakeSignal('SIG-SELL'), direction: 'SELL',
+    entry: 2650.5, stopLoss: 2660.9, takeProfit1: 2640.1,
+    indicators: { ema9: 2652, ema21: 2656, ema50: 2662, rsi: 30,
+                  macdHist: -1.2, atr: 6.5, ema21DistanceAtr: -0.85,
+                  candleBodyAtr: -0.3, structure: 'Bearish LH/LL' },
+    higherTimeframe: { timeframe: '4h', trend: 'bearish' },
+    score: -60, confidenceScore: 80,
+    reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'Preço abaixo da EMA 50',
+              'MACD abaixo da linha de sinal',
+              'Estrutura bearish: máximos e mínimos descendentes (LH/LL)'] };
+  assert.equal(assessVipMoment(sellBase).ok, true);
+  const sell29 = { ...sellBase, indicators: { ...sellBase.indicators, rsi: 29 } };
+  assert.equal(assessVipMoment(sell29).ok, false);
+});
+
+test('profissional: esticado da EMA21, estrutura contra, timeframe maior contra e impulso gasto travam', async () => {
+  const base = fakeSignal('SIG-PRO');
+  const stretched = { ...base,
+    indicators: { ...base.indicators, ema21DistanceAtr: 2.6 } };
+  assert.match(assessVipMoment(stretched).reasons.join(';'), /esticado/);
+  const atLimit = { ...base,
+    indicators: { ...base.indicators, ema21DistanceAtr: 2.5 } };
+  assert.equal(assessVipMoment(atLimit).ok, true);
+  const against = { ...base,
+    indicators: { ...base.indicators, structure: 'Bearish LH/LL', bos: 'bearish' } };
+  assert.match(assessVipMoment(against).reasons.join(';'), /estrutura contra/);
+  const htfAgainst = { ...base,
+    higherTimeframe: { timeframe: '4h', trend: 'bearish' } };
+  assert.match(assessVipMoment(htfAgainst).reasons.join(';'), /timeframe maior \(4h\) contra/);
+  const htfNeutral = { ...base,
+    higherTimeframe: { timeframe: '4h', trend: 'neutral' } };
+  assert.equal(assessVipMoment(htfNeutral).ok, true);
+  const htfDown = { ...base,
+    higherTimeframe: { timeframe: '4h', unavailable: true } };
+  assert.equal(assessVipMoment(htfDown).ok, true);
+  const spent = { ...base,
+    indicators: { ...base.indicators, rsi: 68, candleBodyAtr: 2.1 } };
+  assert.match(assessVipMoment(spent).reasons.join(';'), /impulso já gasto/);
+  const candleAgainst = { ...base,
+    indicators: { ...base.indicators, candleBodyAtr: -1.1 } };
+  assert.match(assessVipMoment(candleAgainst).reasons.join(';'),
+    /vela de confirmação forte contra/);
+});
+
+test('profissional: confluência 3/4 e confiança coerente com o score', async () => {
+  const base = fakeSignal('SIG-CONF');
+  // Só MACD a favor: estrutura mista, RSI 45 (sem momentum), preço
+  // abaixo da EMA50 — confluência 1/4 fica retida.
+  const weakConf = { ...base, entry: 2639,
+    indicators: { ...base.indicators, rsi: 45,
+                  structure: 'Mista / transição (possível CHOCH a vigiar)' },
+    reasons: ['EMA 9 > 21 > 50 (tendência de alta)',
+              'MACD acima da linha de sinal', 'RSI 45'] };
+  assert.match(assessVipMoment(weakConf).reasons.join(';'), /confluência fraca \(1\/4/);
+  // Confiança inflacionada (90 com score 30) não passa.
+  const inflated = { ...base, confidenceScore: 90, score: 30 };
+  assert.match(assessVipMoment(inflated).reasons.join(';'), /incoerente/);
+  // Score fraco com confiança forjada também não.
+  const weakScore = { ...base, confidenceScore: 80, score: 20 };
+  assert.equal(assessVipMoment(weakScore).ok, false);
+});
+
+test('profissional: exposição ativa — oposta em <4h e duplicada em <2h no mesmo sítio travam', async () => {
+  const at = new Date('2026-12-16T10:05:00Z');
+  const activeBuy = [{ asset: 'XAUUSD', direction: 'BUY', entry: 2650.5,
+                       created_at: '2026-12-16T08:05:00.000Z' }];
+  const sell = { ...fakeSignal('SIG-OPP'), direction: 'SELL', score: -60,
+    indicators: { ema9: 2652, ema21: 2656, ema50: 2662, rsi: 42,
+                  macdHist: -1.2, atr: 6.5, ema21DistanceAtr: -0.85,
+                  candleBodyAtr: -0.3, structure: 'Bearish LH/LL' },
+    higherTimeframe: { timeframe: '4h', trend: 'bearish' },
+    reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'Preço abaixo da EMA 50',
+              'MACD abaixo da linha de sinal',
+              'Estrutura bearish: máximos e mínimos descendentes (LH/LL)'] };
+  assert.equal(assessActiveExposure(sell, activeBuy, at).ok, false);
+  // 4h depois já pode abrir oposta.
+  assert.equal(assessActiveExposure(sell, activeBuy,
+    new Date('2026-12-16T12:05:00Z')).ok, true);
+  // Mesma direção, mesmo sítio, 1h depois: duplicar risco trava.
+  const dup = fakeSignal('SIG-DUP2');
+  assert.equal(assessActiveExposure(dup, activeBuy,
+    new Date('2026-12-16T09:05:00Z')).ok, false);
+  // Entrada já afastada >1R é setup novo.
+  const moved = { ...dup, entry: 2675, stopLoss: 2664.6 };
+  assert.equal(assessActiveExposure(moved, activeBuy,
+    new Date('2026-12-16T09:05:00Z')).ok, true);
+  // Integração: publica às 08:00, duplicada às 09:00 fica retida sem
+  // reclamar o horário, oposta às 12:00 (4h depois) publica.
+  let signal = { ...fakeSignal('SIG-EXP-1'),
+                 createdAt: '2026-12-16T08:05:00.000Z' };
+  const { vip, bot } = makeVip({ getSignal: async () => signal });
+  assert.equal((await vip.publishDue(new Date('2026-12-16T08:05:00Z'))).posted, true);
+  signal = { ...fakeSignal('SIG-EXP-2'),
+             createdAt: '2026-12-16T09:05:00.000Z' };
+  const heldDup = await vip.publishDue(new Date('2026-12-16T09:05:00Z'));
+  assert.equal(heldDup.skipped, 'active-exposure');
+  signal = { ...sell, id: 'SIG-EXP-3',
+             createdAt: '2026-12-16T12:05:00.000Z' };
+  assert.equal((await vip.publishDue(new Date('2026-12-16T12:05:00Z'))).posted, true);
+  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 2);
 });
 
 test('mesmo sinal não se repete no mesmo dia em horários diferentes', async () => {
@@ -453,7 +597,9 @@ test('SL fecha a operação (long e short) com aviso e espera de novo sinal', as
     entry: 90000, stopLoss: 91000, takeProfit1: 89000, takeProfit2: 88000, takeProfit3: 87000,
     score: -60,
     indicators: { ema9: 90100, ema21: 90500, ema50: 91000, rsi: 42, macdHist: -25,
+                  atr: 625, ema21DistanceAtr: -0.8, candleBodyAtr: -0.3,
                   structure: 'Bearish LH/LL' },
+    higherTimeframe: { timeframe: '4h', trend: 'bearish' },
     reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'Preço abaixo da EMA 50',
               'MACD abaixo da linha de sinal', 'Estrutura bearish: máximos e mínimos descendentes (LH/LL)'] };
   const pr2 = { price: 90000 };

@@ -1,6 +1,6 @@
 import http from 'node:http';import fs from 'node:fs';import path from 'node:path';
 import crypto from 'node:crypto';import {fileURLToPath} from 'node:url';
-import {DatabaseSync} from 'node:sqlite';import {analyze} from './indicators.js';
+import {DatabaseSync} from 'node:sqlite';import {analyze,higherTimeframeFor,trendBias} from './indicators.js';
 import {startTelegramCopier} from './telegram-copier.js';
 import {createTelegramVip} from './telegram-vip.js';
 const root=path.dirname(fileURLToPath(import.meta.url)); // flat: tudo na raiz
@@ -76,7 +76,7 @@ async function usedToday(u){const rows=await q('SELECT COUNT(*) n FROM unlocks W
 const cache=new Map();
 async function candles(asset,tf){
  const key=asset+tf;const hit=cache.get(key);if(hit&&Date.now()-hit.at<60000)return hit.data;
- const interval={'30m':'30m','1h':'1h','4h':'4h'}[tf];
+ const interval={'30m':'30m','1h':'1h','4h':'4h','1d':'1d'}[tf];
  const symbols=asset==='BTCUSD'?['BTCUSDT']:['XAUUSDT','PAXGUSDT'];
  let lastErr;
  for(const sym of symbols){
@@ -90,7 +90,7 @@ async function candles(asset,tf){
   }
  }
  // Fallback: Kraken pública
- try{const pair=asset==='BTCUSD'?'XBTUSD':'PAXGUSD',mins={'30m':30,'1h':60,'4h':240}[tf];
+ try{const pair=asset==='BTCUSD'?'XBTUSD':'PAXGUSD',mins={'30m':30,'1h':60,'4h':240,'1d':1440}[tf];
   const r=await fetch(`https://api.kraken.com/0/public/OHLC?pair=${pair}&interval=${mins}`,{signal:AbortSignal.timeout(8000)});
   const j=await r.json();const raw=Object.values(j.result||{}).find(Array.isArray);
   const data=(raw||[]).map(k=>({t:k[0]*1000,o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[6]}));
@@ -99,9 +99,11 @@ async function candles(asset,tf){
  throw new Error('Fonte de mercado indisponível neste momento');
 }
 async function signals(){
- const out=[];
+ const out=[];const now=Date.now();
  for(const asset of['XAUUSD','BTCUSD'])for(const tf of['30m','1h','4h']){
-  try{const{candles:cs,source}=await candles(asset,tf);out.push({...analyze(asset,tf,cs),source,candles:cs.slice(-80)})}
+  try{const{candles:cs,source}=await candles(asset,tf);
+   // Indicadores na última vela fechada; entrada no preço real atual.
+   out.push({...analyze(asset,tf,cs,{now}),source,candles:cs.slice(-80)})}
   catch(e){out.push({asset,timeframe:tf,unavailable:true,error:e.message})}
  }
  return out;
@@ -109,13 +111,29 @@ async function signals(){
 // Canal VIP privado Telegram: convite único ao aceitar VIP + até 15 sinais
 // VIP/dia no total automáticos (de hora a hora 24h Europe/Lisbon: BTC
 // 24h, ouro 08:00–22:00 dias úteis), só nos
-// momentos certos (filtro moderado em telegram-vip.js). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
+// momentos certos (filtro profissional equilibrado em telegram-vip.js:
+// sem perseguir RSI extremo, sem preço esticado, timeframe maior não
+// contra). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
 // no Render; sem eles fica desligado sem partir o site. O público continua
 // só com FREE (copiador). getSignal usa o mesmo motor/fontes reais do site:
 // se a fonte falhar, lança e nada é publicado (nunca sinal inventado).
 async function vipSignal(asset,tf){
+ const now=Date.now();
  const{candles:cs,source}=await candles(asset,tf);
- return{...analyze(asset,tf,cs),source,candles:cs.slice(-80)};
+ const signal={...analyze(asset,tf,cs,{now}),source,candles:cs.slice(-80)};
+ // Confirmação top-down com dados reais: 30m/1h olham para o 4h, o 4h
+ // para o diário. Se o timeframe maior falhar, fica marcado indisponível
+ // e o filtro não inventa tendência — decide só com o timeframe do sinal.
+ const htf=higherTimeframeFor(tf);
+ if(htf){
+  try{
+   const{ candles:hcs,source:hsource}=await candles(asset,htf);
+   const higher=analyze(asset,htf,hcs,{now});
+   signal.higherTimeframe={timeframe:htf,trend:trendBias(higher),
+    direction:higher.direction,score:higher.score,source:hsource};
+  }catch{signal.higherTimeframe={timeframe:htf,unavailable:true}}
+ }
+ return signal;
 }
 // Velas reais (mesma fonte pública) para a foto do gráfico de cada
 // operação VIP, na abertura e depois do fecho (TP3/SL).

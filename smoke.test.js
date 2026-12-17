@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert';import {analyze,atr,SL_ATR_MULTIPLIER,SL_MIN_PCT,SL_MAX_PCT} from './indicators.js';
+import test from 'node:test';import assert from 'node:assert';import {analyze,atr,SL_ATR_MULTIPLIER,SL_MIN_PCT,SL_MAX_PCT,higherTimeframeFor,trendBias} from './indicators.js';
 test('motor gera sinal coerente',()=>{
  const cs=Array.from({length:120},(_,i)=>{const c=100+i*0.5+Math.sin(i/5);return{t:Date.now()+i*900000,o:c-0.2,h:c+0.6,l:c-0.6,c,v:10}});
  const s=analyze('BTCUSD','30m',cs);
@@ -36,4 +36,41 @@ test('SL respeita chão mínimo e teto de segurança',()=>{
  const s2=analyze('XAUUSD','30m',wild);
  const price2=wild.at(-1).c;
  assert.ok(Math.abs(Math.abs(s2.entry-s2.stopLoss)-price2*SL_MAX_PCT)<=0.011,'teto de segurança aplicado');
+});
+
+test('confirmação em vela fechada: vela atual a formar não muda os indicadores',()=>{
+ const t0=Date.UTC(2026,11,17,0,0,0);
+ const closed=Array.from({length:120},(_,i)=>{const c=100+i*0.5;return{t:t0+i*1800000,o:c-0.2,h:c+0.6,l:c-0.6,c,v:10}});
+ // Vela atual (a formar) com crash intra-vela: não pode confirmar nada.
+ const live={t:t0+120*1800000,o:159.5,h:160,l:79,c:80,v:10};
+ const s=analyze('BTCUSD','30m',[...closed,live],{now:live.t+600000});
+ assert.equal(s.entry,80); // entrada no preço real atual
+ assert.equal(s.indicators.confirmation,'vela fechada');
+ assert.equal(s.indicators.closedCandleAt,new Date(closed.at(-1).t).toISOString());
+ assert.ok(s.indicators.rsi>70,'RSI sai das velas fechadas, não do crash intra-vela');
+ assert.ok(s.reasons.some(r=>/vela 30m fechada/.test(r)));
+});
+test('qualidade: RSI extremo e preço esticado penalizam com razão explícita',()=>{
+ const t0=Date.UTC(2026,11,17,0,0,0);
+ // Subida sem correções: RSI no extremo — não perseguir compra tardia.
+ const hot=Array.from({length:120},(_,i)=>{const c=100+i;return{t:t0+i*1800000,o:c-0.5,h:c+0.5,l:c-0.5,c,v:10}});
+ const s1=analyze('BTCUSD','30m',hot);
+ assert.equal(s1.direction,'BUY');
+ assert.ok(s1.indicators.rsi>70);
+ assert.ok(s1.reasons.some(r=>/não perseguir compra tardia/.test(r)));
+ // Salto final longe da EMA21: esticado em ATR, razão de pullback.
+ const jump=Array.from({length:120},(_,i)=>{const c=i<119?100+Math.sin(i/5)*0.5:130;
+  return{t:t0+i*1800000,o:i<119?c:c-25,h:c+0.5,l:i<119?c-0.5:c-26,c,v:10}});
+ const s2=analyze('BTCUSD','30m',jump);
+ assert.ok(s2.indicators.ema21DistanceAtr>2.5);
+ assert.ok(s2.reasons.some(r=>/esticado|afastado/.test(r)));
+});
+test('timeframe maior: mapa top-down e viés de tendência',()=>{
+ assert.equal(higherTimeframeFor('30m'),'4h');
+ assert.equal(higherTimeframeFor('1h'),'4h');
+ assert.equal(higherTimeframeFor('4h'),'1d');
+ assert.equal(trendBias({entry:110,indicators:{ema9:108,ema21:105,ema50:100}}),'bullish');
+ assert.equal(trendBias({entry:90,indicators:{ema9:92,ema21:95,ema50:100}}),'bearish');
+ assert.equal(trendBias({entry:101,indicators:{ema9:99,ema21:105,ema50:100}}),'neutral');
+ assert.equal(trendBias({}),'neutral');
 });

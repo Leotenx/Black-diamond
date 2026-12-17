@@ -13,9 +13,12 @@
 //    semana); ouro só 08:00–22:00 em dias úteis com o mercado aberto
 //    (horário do ouro com mercado fechado passa a BTC). Gerados pelo
 //    motor do site a partir de dados
-//    reais, mas só nos momentos certos (filtro moderado, ver
-//    assessVipMoment): confiança >= 65, tendência EMA alinhada, MACD ou
-//    estrutura a favor e RSI sem extremo. Os fracos óbvios ficam retidos
+//    reais, mas só nos momentos certos (filtro profissional equilibrado,
+//    ver assessVipMoment): confiança >= 65 coerente com o score, tendência
+//    EMA alinhada, confluência (3 de MACD/estrutura/momentum/localização),
+//    RSI sem perseguir extremo (BUY 40–70, SELL 30–60), preço não
+//    esticado da EMA21, estrutura e timeframe maior não contra, vela de
+//    confirmação fechada sem impulso gasto. Os fracos óbvios ficam retidos
 //    sem reclamar o horário (tenta outra vez dentro da janela de 55 min;
 //    se nunca ficar certo, esse horário fica sem sinal). É o meio-termo:
 //    nem 15 fracos, nem quase zero como no filtro forte completo. O
@@ -143,16 +146,32 @@ export function vipSlotFor(date, timeZone = 'Europe/Lisbon') {
   return found;
 }
 
-// Filtro moderado "só nos momentos certos, sem abrir muitas".
+// Filtro profissional equilibrado "só nos momentos certos, sem abrir
+// muitas" (17/12/2026, depois de um BUY com RSI 72.1 ter aberto): nem o
+// filtro forte completo que demorava horas, nem perseguir entrada tardia.
 // Passa se TODAS estas condições se verificarem:
-//   - confiança técnica >= 65 (score do motor coerente com a direção);
+//   - confiança técnica >= 65, coerente com o score do motor (score na
+//     direção, |score| >= 30, confiança ≈ 50+|score|/2 — sem inflacionar);
 //   - tendência EMA alinhada (9>21>50 em BUY, 9<21<50 em SELL);
-//   - MACD a favor OU estrutura a favor (HH/HL em BUY, LH/LL em SELL,
-//     BOS na direção também conta como estrutura);
-//   - RSI sem extremo nem contra: BUY 35–75, SELL 25–65.
+//   - confluência: pelo menos 3 de 4 — MACD a favor, estrutura a favor
+//     (HH/HL ou BOS), momentum RSI na zona da direção e preço do lado
+//     certo da EMA50;
+//   - estrutura explicitamente contra (LH/LL/BOS bearish num BUY, ou o
+//     inverso) trava sempre, mesmo com MACD a favor;
+//   - RSI sem perseguir extremo: BUY 40–70, SELL 30–60 (BUY com RSI
+//     72.1 fica retido à espera de pullback; pode publicar ainda dentro
+//     da janela de 55 min se o RSI arrefecer);
+//   - preço não esticado: distância à EMA21 <= 2.5× ATR na direção;
+//   - vela de confirmação fechada não forte contra nem impulso já gasto
+//     (corpo >= 1.8× ATR com RSI já esticado);
+//   - timeframe maior (4h p/ 30m/1h, diário p/ 4h), quando há dados
+//     reais, não está em tendência contra; neutro não trava.
 // Indicadores numéricos vêm de signal.indicators (indicators.js); se
 // faltarem (upload parcial), deduz das razões técnicas do próprio sinal.
 // Devolve {ok, reasons[]} — reasons explica cada retenção para o log.
+export const VIP_RSI_BUY_MIN = 40, VIP_RSI_BUY_MAX = 70;
+export const VIP_RSI_SELL_MIN = 30, VIP_RSI_SELL_MAX = 60;
+export const VIP_MAX_EMA21_EXTENSION_ATR = 2.5;
 export function assessVipMoment(signal) {
   const reasons = [];
   const buy = signal?.direction === 'BUY';
@@ -161,21 +180,31 @@ export function assessVipMoment(signal) {
   const ind = signal.indicators || {};
   const text = (signal.reasons || []).join(' | ');
   const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
+  const entry = num(signal.entry);
 
   const conf = num(signal.confidenceScore);
   if (conf === null) reasons.push('confiança em falta');
   else if (conf < VIP_MIN_CONFIDENCE) reasons.push(`confiança ${conf} < ${VIP_MIN_CONFIDENCE}`);
   const score = num(signal.score);
-  if (score !== null && ((buy && score <= 0) || (sell && score >= 0))) {
-    reasons.push('score contra a direção');
+  if (score !== null) {
+    if ((buy && score <= 0) || (sell && score >= 0)) {
+      reasons.push('score contra a direção');
+    } else if (Math.abs(score) < 30) {
+      reasons.push(`score ${score} fraco para momento certo`);
+    }
+    // Confiança honesta: tem de bater com a fórmula do motor.
+    const expected = Math.min(95, Math.round(50 + Math.abs(score) / 2));
+    if (conf !== null && Math.abs(conf - expected) > 1) {
+      reasons.push(`confiança ${conf} incoerente com o score ${score}`);
+    }
   }
 
   const e9 = num(ind.ema9), e21 = num(ind.ema21), e50 = num(ind.ema50);
   let trend;
   if (e9 !== null && e21 !== null && e50 !== null) {
     trend = buy ? (e9 > e21 && e21 > e50) : (e9 < e21 && e21 < e50);
-  } else if (e50 !== null && num(signal.entry) !== null) {
-    trend = buy ? Number(signal.entry) > e50 : Number(signal.entry) < e50;
+  } else if (e50 !== null && entry !== null) {
+    trend = buy ? entry > e50 : entry < e50;
   } else {
     trend = buy ? /EMA 9 > 21 > 50/.test(text) : /EMA 9 < 21 < 50/.test(text);
   }
@@ -189,31 +218,125 @@ export function assessVipMoment(signal) {
   else macd = buy ? /MACD acima/.test(text) : /MACD abaixo/.test(text);
 
   const structureText = `${ind.structure || ''} | ${text}`;
-  let structure = buy
+  const structure = buy
     ? /Bullish HH\/HL|Estrutura bullish|BOS.*bullish/i.test(structureText) || ind.bos === 'bullish'
     : /Bearish LH\/LL|Estrutura bearish|BOS.*bearish/i.test(structureText) || ind.bos === 'bearish';
+  const structureAgainst = buy
+    ? /Bearish LH\/LL|Estrutura bearish|BOS.*bearish/i.test(structureText) || ind.bos === 'bearish'
+    : /Bullish HH\/HL|Estrutura bullish|BOS.*bullish/i.test(structureText) || ind.bos === 'bullish';
+  if (structureAgainst) reasons.push('estrutura contra a direção');
   if (!macd && !structure) reasons.push('MACD e estrutura contra/mistos');
+  // FVG e order block os dois contra também é contradição a travar.
+  const againstWord = buy ? 'bearish' : 'bullish';
+  if (ind.fvg === againstWord && ind.orderBlock === againstWord) {
+    reasons.push('Fair Value Gap e order block contra a direção');
+  }
 
-  const rsi = num(ind.rsi);
+  let rsi = num(ind.rsi);
+  if (rsi === null) {
+    const m = text.match(/RSI\s+(\d+(?:\.\d+)?)/);
+    if (m) rsi = Number(m[1]);
+  }
   if (rsi !== null) {
-    if (buy && (rsi < 35 || rsi > 75)) reasons.push(`RSI ${rsi} extremo/contra`);
-    if (sell && (rsi < 25 || rsi > 65)) reasons.push(`RSI ${rsi} extremo/contra`);
+    if (buy && rsi > VIP_RSI_BUY_MAX) reasons.push(`RSI ${rsi} acima de 70 — entrada tardia, esperar pullback`);
+    else if (buy && rsi < VIP_RSI_BUY_MIN) reasons.push(`RSI ${rsi} abaixo de 40 — momentum contra a compra`);
+    if (sell && rsi < VIP_RSI_SELL_MIN) reasons.push(`RSI ${rsi} abaixo de 30 — entrada tardia, esperar pullback`);
+    else if (sell && rsi > VIP_RSI_SELL_MAX) reasons.push(`RSI ${rsi} acima de 60 — momentum contra a venda`);
   } else if (/RSI .*zona extrema/.test(text)) {
     reasons.push('RSI em zona extrema');
   }
 
+  // Confluência profissional: 3 de 4 confirmações, sem exigir tudo
+  // (o filtro forte completo demorava demais e foi rejeitado).
+  const momentum = rsi !== null &&
+    (buy ? (rsi >= 50 && rsi <= VIP_RSI_BUY_MAX)
+         : (rsi >= VIP_RSI_SELL_MIN && rsi <= 50));
+  const location = (e50 !== null && entry !== null)
+    ? (buy ? entry > e50 : entry < e50)
+    : (buy ? /Preço acima da EMA 50/.test(text) : /Preço abaixo da EMA 50/.test(text));
+  const confluence = [macd, structure, momentum, location].filter(Boolean).length;
+  if (confluence < 3) {
+    reasons.push(`confluência fraca (${confluence}/4: MACD/estrutura/momentum/localização)`);
+  }
+
+  // Preço esticado da EMA21: entrar no fim do impulso, longe do valor.
+  let extension = num(ind.ema21DistanceAtr);
+  const atr = num(ind.atr);
+  if (extension === null && entry !== null && e21 !== null && atr) {
+    extension = (entry - e21) / atr;
+  }
+  if (extension !== null) {
+    const dirExtension = buy ? extension : -extension;
+    if (dirExtension > VIP_MAX_EMA21_EXTENSION_ATR) {
+      reasons.push(`preço esticado ${dirExtension.toFixed(1)}× ATR da EMA21 — esperar pullback`);
+    }
+  }
+
+  // Vela de confirmação (fechada): forte contra trava; impulso enorme
+  // com RSI já esticado é entrada tardia, não momento certo.
+  const body = num(ind.candleBodyAtr);
+  if (body !== null) {
+    const dirBody = buy ? body : -body;
+    if (dirBody <= -0.8) reasons.push('vela de confirmação forte contra a direção');
+    else if (dirBody >= 1.8 && rsi !== null &&
+             ((buy && rsi >= 65) || (sell && rsi <= 35))) {
+      reasons.push('impulso já gasto na vela de confirmação — entrada tardia');
+    }
+  }
+
+  // Timeframe maior contra trava; neutro ou indisponível não trava
+  // (nunca inventar tendência maior sem dados reais).
+  const htf = signal.higherTimeframe;
+  if (htf && !htf.unavailable && htf.trend) {
+    if ((buy && htf.trend === 'bearish') || (sell && htf.trend === 'bullish')) {
+      reasons.push(`timeframe maior (${htf.timeframe || 'superior'}) contra a direção`);
+    }
+  }
+
+  return { ok: reasons.length === 0, reasons };
+}
+
+// Exposição ativa: não abrir operação oposta no mesmo ativo nas 4h
+// seguintes a uma ainda aberta (mensagens contraditórias no canal), nem
+// duplicar a mesma direção em <2h com entrada a <=1× distância do SL
+// (empilhar risco no mesmo sítio). Fora dessas janelas, ou com entrada
+// já afastada >1R, é um setup novo e pode sair.
+export function assessActiveExposure(signal, activeTrades = [], at = new Date()) {
+  const reasons = [];
+  const now = at instanceof Date ? at.getTime() : Number(at);
+  const entry = Number(signal?.entry);
+  const slDist = Math.abs(entry - Number(signal?.stopLoss));
+  for (const trade of activeTrades || []) {
+    if (!trade || trade.asset !== signal?.asset) continue;
+    const opened = Date.parse(trade.created_at || '');
+    if (!Number.isFinite(opened) || !Number.isFinite(now)) continue;
+    const ageH = Math.max(0, now - opened) / 3600e3;
+    if (trade.direction && trade.direction !== signal.direction && ageH < 4) {
+      reasons.push(`operação ${trade.direction} ${trade.asset} ainda aberta há ${ageH.toFixed(1)}h — não abrir oposta já`);
+    } else if (trade.direction === signal.direction && ageH < 2 &&
+               Number.isFinite(entry) && slDist > 0 &&
+               Math.abs(entry - Number(trade.entry)) <= slDist) {
+      reasons.push(`operação ${trade.direction} ${trade.asset} aberta há ${ageH.toFixed(1)}h no mesmo sítio — não duplicar risco`);
+    }
+  }
   return { ok: reasons.length === 0, reasons };
 }
 
 export function formatVipSignal(signal, slot) {
   const pair = signal.asset === 'XAUUSD' ? '🥇 XAU/USD — GOLD' : '₿ BTC/USD — BITCOIN';
   const dir = signal.direction === 'BUY' ? '🟢 BUY' : '🔴 SELL';
-  const reasons = (signal.reasons || []).slice(0, 6).map((r) => `• ${esc(r)}`).join('\n');
+  const reasons = (signal.reasons || []).slice(0, 8).map((r) => `• ${esc(r)}`).join('\n');
+  const htf = signal.higherTimeframe;
+  const htfLine = htf && !htf.unavailable && htf.trend
+    ? `🧭 Timeframe maior (${esc(htf.timeframe)}): tendência ` +
+      `${htf.trend === 'bullish' ? 'de alta' : htf.trend === 'bearish' ? 'de baixa' : 'neutra (não contra)'}`
+    : '';
   return [
     `💎 <b>BLACK DIAMOND VIP</b> · ${esc(slot?.time || '')} · sinal ${slot?.signalNumber ?? Math.min((slot?.index ?? 0) + 1, VIP_DAILY_LIMIT)}/${VIP_DAILY_LIMIT}`,
     `<b>${pair} · ${esc(signal.timeframe)}</b>`,
     `${dir} · Confidence score técnico: <b>${esc(signal.confidenceScore)}/100</b>`,
     '💎 Momento certo: tendência e indicadores alinhados — sem abrir muitas.',
+    htfLine,
     '',
     `🎯 Entry: <b>${esc(signal.entry)}</b>`,
     `🛑 Stop Loss: <b>${esc(signal.stopLoss)}</b>`,
@@ -591,6 +714,19 @@ export function createTelegramVip(options = {}) {
                 'ON CONFLICT(day,slot) DO NOTHING',
                 [slot.day, slot.index, signal.id, 'SKIPPED-DUP', nowFn().toISOString()]);
         return { ok: true, skipped: 'duplicate-signal', slot };
+      }
+
+      // Exposição ativa: não abrir oposta no mesmo ativo nas 4h
+      // seguintes, nem duplicar a mesma direção em <2h no mesmo sítio.
+      // Fica retido sem reclamar o horário (pode sair mais tarde na
+      // janela se a operação anterior fechar entretanto).
+      const activeTrades = await q(
+        "SELECT asset,direction,entry,created_at FROM telegram_vip_trades WHERE status='ACTIVE' AND asset=?",
+        [signal.asset]);
+      const exposure = assessActiveExposure(signal, activeTrades, at);
+      if (!exposure.ok) {
+        log(`sinal VIP ${slot.time} retido (exposição ativa): ${exposure.reasons.join('; ')}.`);
+        return { ok: true, skipped: 'active-exposure', slot, reasons: exposure.reasons };
       }
 
       // Reclama o horário ANTES de enviar: se o Render reiniciar a meio,

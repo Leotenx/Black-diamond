@@ -8,9 +8,13 @@ O que fica a funcionar:
   24h** (também à noite 23:00–07:00 e ao fim de semana) e o **ouro só das
   08:00 às 22:00 em dias úteis** (fim de semana o ouro está fechado e
   esses horários passam a BTC), **só nos momentos
-  certos, sem abrir muitas**: confiança ≥ 65, tendência EMA alinhada, MACD
-  ou estrutura a favor e RSI sem extremo. Horário sem momento certo fica
-  sem sinal — num dia normal espera-se algo como 5–10, depende do mercado.
+  certos, sem abrir muitas**: filtro profissional equilibrado — confiança
+  ≥ 65 coerente com o score, tendência EMA alinhada, confluência 3/4
+  (MACD/estrutura/momentum/localização), RSI sem perseguir extremo
+  (compra 40–70, venda 30–60), preço não esticado da EMA21, estrutura e
+  timeframe maior não contra, confirmação em vela fechada. Horário sem
+  momento certo fica sem sinal — num dia normal espera-se algo como 4–9,
+  dia bom pode aproximar-se dos 15, depende do mercado.
 - **Sem operações de 15m:** a rotação de timeframes passa a ser só
   **30m**, 1h e 4h (de dia: 6× 30m, 5× 1h, 4× 4h; à noite o BTC:
   5× 30m, 3× 1h, 1× 4h). Não muda a quantidade — são os mesmos
@@ -79,9 +83,11 @@ entra no canal VIP e olha para o endereço da página — o número que começa 
 1. Descompacta o ZIP novo que te mandei.
 2. GitHub → repositório **Black-diamond** → **Upload files** → seleciona **todos**
    os ficheiros soltos (não o ZIP fechado; é importante irem juntos
-   `telegram-vip.js` — é onde está a rotação sem 15m (30m/1h/4h) e o BTC 24h —,
-   `server.js` — é onde estão os cartões 30m/1h/4h do site —, `index.html`,
-   `sw.js`, `indicators.js` e `trade-chart.js`) → **Commit changes**.
+   `indicators.js` — motor profissional: vela fechada, RSI sem perseguir
+   extremo, preço esticado —, `telegram-vip.js` — filtro de momentos
+   certos, rotação sem 15m (30m/1h/4h) e BTC 24h —, `server.js` —
+   timeframe maior e cartões 30m/1h/4h do site —, `index.html`, `sw.js`
+   e `trade-chart.js`) → **Commit changes**.
    Os com o mesmo nome são substituídos;
    contas, cores e o bot copiador ficam iguais. Não é preciso nenhuma
    variável nova no Render para as fotos do gráfico.
@@ -123,9 +129,14 @@ Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
   duplica e nunca publica sinais inventados. Isto vale também para o BTC
   à noite: 24h é o horário do bot, mas com o site a dormir a noite toda os
   sinais da madrugada falham esses horários (sem rajada de manhã).
-- **Só nos momentos certos (filtro moderado):** confiança ≥ 65, tendência
-  EMA alinhada, MACD ou estrutura a favor e RSI sem extremo. Retém os
-  fracos óbvios sem ficar horas sem sair como no filtro forte completo,
+- **Só nos momentos certos (filtro profissional equilibrado):** confiança
+  ≥ 65 coerente com o score, tendência EMA alinhada, confluência 3/4,
+  RSI compra 40–70 / venda 30–60 (não persegue entrada tardia — um BUY
+  com RSI 72 fica à espera de pullback e pode sair ainda na mesma
+  janela), preço não esticado da EMA21, estrutura/timeframe maior não
+  contra, confirmação em vela fechada, sem oposta no mesmo ativo em
+  <4h nem duplicada em <2h no mesmo sítio. Retém os fracos e os tardios
+  sem ficar horas sem sair como no filtro forte completo,
   mas a quantidade depende do mercado: dia bom pode aproximar-se dos 15,
   dia fraco pode dar poucos. Nada garante acertos; SL continua possível.
   Gestão de risco sempre.

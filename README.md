@@ -97,16 +97,22 @@ privado) no Render, o `telegram-vip.js`:
   08:00–22:00 em dias úteis** com o mercado aberto; horário do ouro com
   o mercado fechado passa a BTC), gerados
   pelo mesmo motor/fontes reais do site, com Entry/SL/TP1-TP3/razões e
-  aviso de risco, **só nos momentos certos** (filtro moderado: confiança
-  ≥ 65, tendência EMA alinhada, MACD ou estrutura a favor e RSI sem
-  extremo). A rotação de timeframes é só **30m, 1h e 4h** (sem 15m;
+  aviso de risco, **só nos momentos certos** (filtro profissional
+  equilibrado: confiança ≥ 65 coerente com o score, tendência EMA
+  alinhada, confluência 3/4 de MACD/estrutura/momentum/localização,
+  RSI sem perseguir extremo — BUY 40–70, SELL 30–60 —, preço não
+  esticado da EMA21, estrutura e timeframe maior não contra e
+  confirmação em vela fechada; não abre oposta no mesmo ativo em <4h
+  nem duplica a mesma direção em <2h no mesmo sítio). A rotação de timeframes é só **30m, 1h e 4h** (sem 15m;
   dia: 6× 30m, 5× 1h, 4× 4h; noite BTC: 5× 30m, 3× 1h, 1× 4h) sem
   alterar a quantidade —
   mesmos horários de hora a hora e mesmo limite de 15/dia. Os fracos
   óbvios ficam retidos sem reclamar o horário — tenta
   outra vez dentro da janela e, se nunca ficar certo, esse horário fica
-  sem sinal. Meio-termo: nem 15 fracos, nem quase zero; num dia normal
-  espera-se algo como 5–10, mas depende do mercado e não é garantido.
+  sem sinal — e um sinal retido por RSI extremo pode ainda publicar
+  dentro da janela se houver pullback. Meio-termo profissional: nem 15
+  fracos, nem quase zero; num dia normal espera-se algo como 4–9, dia
+  bom pode aproximar-se dos 15, mas depende do mercado e não é garantido.
   O confidence score real do motor vai na mensagem (nunca alterado).
   Fonte indisponível = não publica
   (nunca inventa). Deduplicação persistente (`telegram_vip_posts`) e convites
