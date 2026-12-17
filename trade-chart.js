@@ -3,8 +3,10 @@
 // Desenha um PNG 1200x760 sem dependências (raster próprio + zlib do Node):
 // velas verdes/vermelhas REAIS da fonte pública que gerou/acompanhou o
 // sinal, zona verde de lucro (Entry→TP3), zona vermelha de stop
-// (Entry→SL) e linhas Entry/TP1/TP2/TP3/SL com os preços. Nunca inventa
-// preços: sem velas reais válidas, lança erro e nenhuma foto é enviada.
+// (Entry→SL) e linhas Entry/TP1/TP2/TP3/SL com os preços. Na foto do
+// fecho, uma seta bem visível a dizer COMPLETO aponta para o ponto de
+// fecho real (última vela/preço de fecho). Nunca inventa preços: sem
+// velas reais válidas, lança erro e nenhuma foto é enviada.
 
 import zlib from 'node:zlib';
 
@@ -71,6 +73,7 @@ const COLORS = {
   green: [22, 199, 132], greenDark: [10, 92, 62],
   red: [234, 57, 67], redDark: [110, 22, 34],
   cyan: [80, 200, 255],
+  complete: [255, 215, 0], ink: [10, 10, 16],
 };
 
 function asciiText(s) {
@@ -117,6 +120,23 @@ class Raster {
     for (let y = Math.floor(Math.min(y0, y1)); y <= Math.ceil(Math.max(y0, y1)); y++) {
       if (dash && Math.floor((y - Math.min(y0, y1)) / dash) % 2 === 1) continue;
       for (let t = 0; t < thick; t++) this.set(x + t, y, color, alpha);
+    }
+  }
+  line(x0, y0, x1, y1, color, thick = 3) {
+    const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0)));
+    const r = Math.floor(thick / 2);
+    for (let i = 0; i <= steps; i++) {
+      const x = x0 + (x1 - x0) * i / steps;
+      const y = y0 + (y1 - y0) * i / steps;
+      this.rect(x - r, y - r, x + r, y + r, color);
+    }
+  }
+  circle(cx, cy, r, color, fill = false) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const d = Math.hypot(dx, dy);
+        if (fill ? d <= r : Math.abs(d - r) <= 1.6) this.set(cx + dx, cy + dy, color);
+      }
     }
   }
   text(str, x, y, color, scale = 2) {
@@ -221,8 +241,8 @@ export function cleanCandles(candles, max = 64) {
 
 const fmt = (asset, v) => Number(v).toFixed(asset === 'BTCUSD' ? 1 : 2);
 
-// Desenha a foto da operação. outcome: 'OPEN' | 'TP1' | 'TP2' | 'TP3' | 'SL'
-// (só muda o título/cor de destaque; os níveis são sempre os reais).
+// Desenha a foto da operação. outcome: 'OPEN' | 'TP3' | 'SL' | 'BE' |
+// 'TRAIL' (fecho leva seta COMPLETO; os níveis são sempre os reais).
 export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
                                       outcome = 'OPEN', currentPrice = null,
                                       source = null } = {}) {
@@ -257,9 +277,12 @@ export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
   img.text('BLACK DIAMOND VIP', 104, 34, COLORS.goldLight, 4);
   const outcomeLabel = outcome === 'OPEN' ? 'OPERACAO ABERTA'
     : outcome === 'SL' ? 'OPERACAO FECHADA - SL'
+    : outcome === 'BE' ? 'OPERACAO FECHADA - BREAKEVEN'
+    : outcome === 'TRAIL' ? 'OPERACAO FECHADA - STOP PROTEGIDO'
     : `OPERACAO FECHADA - ${outcome}`;
   const outcomeColor = outcome === 'SL' ? COLORS.red
-    : outcome === 'OPEN' ? COLORS.cyan : COLORS.green;
+    : outcome === 'OPEN' ? COLORS.cyan
+    : outcome === 'BE' || outcome === 'TRAIL' ? COLORS.goldLight : COLORS.green;
   img.text(`${assetLabel} ${trade.timeframe} ${trade.direction}`, 104, 72, COLORS.white, 3);
   const ow = img.textWidth(outcomeLabel, 3);
   img.text(outcomeLabel, CHART_WIDTH - 44 - ow, 44, outcomeColor, 3);
@@ -333,6 +356,46 @@ export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
 
   // Preço atual (último fecho real / preço do fecho).
   img.hline(X0, X1, y(nowPrice), COLORS.cyan, { thick: 2, dash: 5, alpha: 0.9 });
+
+  // Fecho: seta grande a dizer COMPLETO, a apontar para o ponto de fecho
+  // real — última vela desenhada, no preço de fecho (currentPrice quando
+  // o monitor o passa; senão o último fecho real das velas).
+  if (outcome !== 'OPEN') {
+    const pointX = X0 + slotW * (candles.length - 0.5);
+    const pointY = Math.max(Y0 + 14, Math.min(Y1 - 14, y(nowPrice)));
+    const label = 'COMPLETO';
+    const scale = 4;
+    const boxW = img.textWidth(label, scale) + 36;
+    const boxH = 52;
+    const boxX = Math.max(X0 + 16, pointX - boxW - 170);
+    const boxY = Math.max(Y0 + 14, Math.min(Y1 - boxH - 14,
+      pointY < (Y0 + Y1) / 2 ? pointY + 84 : pointY - boxH - 84));
+    const startX = boxX + boxW;
+    const startY = boxY + boxH / 2;
+    const angle = Math.atan2(pointY - startY, pointX - startX);
+    const tipX = pointX - Math.cos(angle) * 20;
+    const tipY = pointY - Math.sin(angle) * 20;
+    // Seta com contorno branco para se ver sobre velas e zonas.
+    img.line(startX, startY, tipX, tipY, COLORS.white, 11);
+    img.line(startX, startY, tipX, tipY, COLORS.complete, 6);
+    for (const spread of [2.65, -2.65]) {
+      img.line(tipX, tipY,
+               tipX + Math.cos(angle + spread) * 34,
+               tipY + Math.sin(angle + spread) * 34, COLORS.white, 10);
+      img.line(tipX, tipY,
+               tipX + Math.cos(angle + spread) * 34,
+               tipY + Math.sin(angle + spread) * 34, COLORS.complete, 6);
+    }
+    // Marcador no ponto exato do fecho.
+    img.circle(pointX, pointY, 13, COLORS.white, true);
+    img.circle(pointX, pointY, 13, COLORS.complete);
+    img.circle(pointX, pointY, 8, COLORS.complete);
+    img.circle(pointX, pointY, 3, COLORS.ink, true);
+    // Caixa COMPLETO por cima de tudo.
+    img.rect(boxX, boxY, boxX + boxW, boxY + boxH, COLORS.white);
+    img.frame(boxX, boxY, boxX + boxW, boxY + boxH, COLORS.complete, 5);
+    img.text(label, boxX + 18, boxY + 12, COLORS.ink, scale);
+  }
 
   img.frame(X0, Y0, X1, Y1, COLORS.gold, 2);
 

@@ -85,6 +85,21 @@ test('BUY e SELL, abertura e TP3 desenham sem erro e são determinísticos', () 
   assert.equal(fromSignal.tp3, 93000);
 });
 
+test('fecho leva seta COMPLETO (cor própria); abertura não leva', () => {
+  const complete = [255, 215, 0];
+  const open = decodePngPixels(renderTradeChartPng({
+    trade: sellTrade, candles: sampleCandles(), outcome: 'OPEN', currentPrice: 3600,
+  }));
+  assert.equal(hasColor(open, complete), false, 'abertura sem seta COMPLETO');
+  for (const [outcome, price] of [['TP3', 3576.9], ['SL', 3616.3],
+                                  ['BE', 3606.45], ['TRAIL', 3596.62]]) {
+    const img = decodePngPixels(renderTradeChartPng({
+      trade: sellTrade, candles: sampleCandles(), outcome, currentPrice: price,
+    }));
+    assert.ok(hasColor(img, complete), `fecho ${outcome} com seta COMPLETO`);
+  }
+});
+
 test('sem velas reais válidas ou sem níveis, lança (nunca gráfico inventado)', () => {
   assert.throws(() => renderTradeChartPng({ trade: sellTrade, candles: [] }),
                 /velas reais insuficientes/);

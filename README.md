@@ -1,6 +1,6 @@
 # 💎 BLACK DIAMOND 5.0 — NOT EVERYONE GETS ACCESS
 
-Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), até 15 sinais/dia no total, só nos momentos certos (BTC 24h; ouro 08:00–22:00 em dias úteis; timeframes 30m, 1h e 4h (sem 15m)).
+Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), até 15 sinais/dia no total, abre na maioria dos horários com sinal decente e só travas de segurança (BTC 24h; ouro 08:00–22:00 em dias úteis; timeframes 30m, 1h e 4h (sem 15m)).
 Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 
 ## Stack (e porquê)
@@ -83,7 +83,7 @@ também passa a “Leo” como palavra inteira, preservando a capitalização
 ## Como funciona o VIP
 1. A pessoa regista-se, clica “Pedir ativação VIP” e envia 160 € na Revolut para **@leomonde**.
 2. Fala contigo em @leotenx. Confirmas o pagamento.
-3. No painel Admin, clicas **Ativar VIP** — só então abre a área VIP (até 15 sinais/dia só nos momentos certos, vitalício, no site e no canal Telegram).
+3. No painel Admin, clicas **Ativar VIP** — só então abre a área VIP (até 15 sinais/dia, vitalício, no site e no canal Telegram).
 
 ## Canal VIP privado no Telegram (opcional)
 Com `TELEGRAM_BOT_TOKEN` + `TELEGRAM_VIP_CHANNEL_ID` (ID `-100...` do canal
@@ -97,25 +97,24 @@ privado) no Render, o `telegram-vip.js`:
   08:00–22:00 em dias úteis** com o mercado aberto; horário do ouro com
   o mercado fechado passa a BTC), gerados
   pelo mesmo motor/fontes reais do site, com Entry/SL/TP1-TP3/razões e
-  aviso de risco, **só nos momentos certos** (filtro profissional
-  equilibrado: confiança ≥ 65 coerente com o score, tendência EMA
-  alinhada, confluência 3/4 de MACD/estrutura/momentum/localização,
-  RSI sem perseguir extremo — BUY 40–70, SELL 30–60 —, preço não
-  esticado da EMA21, estrutura não contra, timeframe maior graduado
-  (forte contra |score| ≥40 trava; fraco contra só com confiança ≥75;
-  volume do ouro/PAXG não veta, fica só no score/checklist) e
-  confirmação em vela fechada; não abre oposta no mesmo ativo em <4h
-  nem duplica a mesma direção em <2h no mesmo sítio). A rotação de timeframes é só **30m, 1h e 4h** (sem 15m;
-  dia: 6× 30m, 5× 1h, 4× 4h; noite BTC: 5× 30m, 3× 1h, 1× 4h) sem
-  alterar a quantidade —
-  mesmos horários de hora a hora e mesmo limite de 15/dia. Os fracos
-  óbvios ficam retidos sem reclamar o horário — tenta
-  outra vez dentro da janela e, se nunca ficar certo, esse horário fica
-  sem sinal — e um sinal retido por RSI extremo pode ainda publicar
-  dentro da janela se houver pullback. Meio-termo profissional: nem 15
-  fracos, nem quase zero; num dia normal espera-se algo como 4–9, dia
-  bom pode aproximar-se dos 15, mas depende do mercado e não é garantido.
-  O confidence score real do motor vai na mensagem (nunca alterado).
+  aviso de risco, **como no início**: abre na maioria dos horários com
+  sinal decente (confiança ≥ 58 coerente com o score, |score| ≥ 15) e
+  só vetam travas de segurança — RSI sem perseguir extremo (BUY 40–70,
+  SELL 30–60), preço não esticado da EMA21 (>2,5× ATR), resistência/
+  suporte colado (<0,35× ATR), timeframe maior contra forte
+  (|score| ≥40; contra fraco não veta), blackout USD de alto impacto,
+  dados desatualizados/inválidos, exposição/cooldown/limite diário.
+  EMA, checklist 5.0, confluência, estrutura, FVG/order block, vela de
+  confirmação, regime e volume/MFI/Stochastic/Bollinger/Supertrend/
+  CHoCH/divergência/volatilidade continuam no score e nas razões, sem
+  vetar sozinhos. Não abre oposta no mesmo ativo em <4h nem duplica a
+  mesma direção em <2h no mesmo sítio. A rotação de timeframes é só
+  **30m, 1h e 4h** (sem 15m; dia: 6× 30m, 5× 1h, 4× 4h; noite BTC:
+  5× 30m, 3× 1h, 1× 4h), mesmos horários de hora a hora e mesmo
+  limite de 15/dia. Os fracos óbvios ficam retidos sem reclamar o
+  horário — tenta outra vez dentro da janela de 55 min. Sem garantia
+  de quantidade nem de resultado positivo. O confidence score real do
+  motor vai na mensagem (nunca alterado).
   Fonte indisponível = não publica
   (nunca inventa). Deduplicação persistente (`telegram_vip_posts`) e convites
   em `vip_invites`, na mesma BD Neon/SQLite.
@@ -123,15 +122,18 @@ privado) no Render, o `telegram-vip.js`:
   (`telegram_vip_trades`, com o `message_id`) e o preço real é vigiado a cada
   60s (`TELEGRAM_VIP_MONITOR_SECONDS`, mesmas fontes do site). Ao tocar cada
   TP avisa uma única vez, em reply à operação; TP3/SL fecham com
-  "⏳ À espera do próximo momento certo". Estado persistente (reinícios não duplicam),
+  "⏳ À espera do próximo sinal". Estado persistente (reinícios não duplicam),
   fonte indisponível não dispara, ouro fechado ao fim de semana não dispara
   (BTC 24/7). Sem promessas de lucro; aviso de risco na abertura.
 - **foto do gráfico real** (`trade-chart.js`, PNG desenhado no servidor sem
-  dependências): na abertura e depois do fecho (TP3 ou SL) de cada operação,
+  dependências): sempre na abertura e depois de qualquer fecho (TP3, SL,
+  breakeven ou stop protegido) de cada operação,
   o bot manda no canal privado a imagem das velas verdes/vermelhas reais da
   mesma fonte pública, com zona verde Entry→TP3, zona vermelha Entry→SL,
   linhas Entry/TP1/TP2/TP3/SL com preços, momento da entrada e legenda com
   o resultado e aviso de risco — para explicar de onde veio o resultado.
+  A foto do fecho leva uma seta bem visível a dizer **COMPLETO**, a apontar
+  para o ponto de fecho real.
   A foto do fecho é reclamada na BD (`chart_sent`) antes de enviar, por isso
   reinícios não duplicam; se a fonte de velas falhar no fecho, tenta outra
   vez no ciclo seguinte (nunca gráfico inventado). `TELEGRAM_VIP_CHART=0`
@@ -176,8 +178,8 @@ volume, níveis e estrutura.
 - **Volume (só se a fonte o der de forma fiável):** volume relativo,
   OBV, MFI, VWAP da sessão UTC. Sem volume fiável fica neutro. O volume
   do ouro (proxy PAXG) nunca veta um sinal VIP — só bónus/malus no
-  score/checklist; o BTC com volume fiável mantém a trava de volume
-  demasiado baixo (<0,3× a mediana) e de MFI extremo.
+  score/checklist; volume/MFI também já não vetam no BTC (calibração
+  "como no início", 17/12/2026).
 - **Níveis/estrutura:** suporte/resistência de swings, pivots clássicos
   do dia anterior, Donchian 20, Fibonacci (zona dourada 38,2–61,8%),
   HH/HL/LH/LL, BOS, CHoCH, liquidity sweep, FVG, order block.
@@ -208,5 +210,5 @@ volume, níveis e estrutura.
   pode atrasar horários; notícias RSS não são feed institucional em
   tempo real; sem order flow, spread real da corretora, execução
   broker/slippage nem backtest longo validado. Mais indicadores não
-  garantem acertos nem lucro. Esperado: cerca de 4–9 sinais/dia em dia
-  normal (até 15 em dia bom), sem garantia.
+  garantem acertos nem lucro. Esperado: abre na maioria dos horários com sinal decente
+  (até 15/dia), sem garantia de quantidade nem de resultado.

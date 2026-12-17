@@ -7,15 +7,14 @@ O que fica a funcionar:
   TP1/TP2/TP3 e razões técnicas), de hora a hora **24h**: o **BTC decorre
   24h** (também à noite 23:00–07:00 e ao fim de semana) e o **ouro só das
   08:00 às 22:00 em dias úteis** (fim de semana o ouro está fechado e
-  esses horários passam a BTC), **só nos momentos
-  certos, sem abrir muitas**: filtro profissional equilibrado — confiança
-  ≥ 65 coerente com o score, tendência EMA alinhada, confluência 3/4
-  (MACD/estrutura/momentum/localização), RSI sem perseguir extremo
-  (compra 40–70, venda 30–60), preço não esticado da EMA21, estrutura
-  não contra, timeframe maior graduado (forte contra trava; fraco contra só com
-  confiança ≥75), confirmação em vela fechada. Horário sem
-  momento certo fica sem sinal — num dia normal espera-se algo como 4–9,
-  dia bom pode aproximar-se dos 15, depende do mercado.
+  esses horários passam a BTC), **como no início**: abre na maioria
+  dos horários com sinal decente (confiança ≥ 58, |score| ≥ 15) e só
+  vetam travas de segurança — RSI extremo (compra 40–70, venda 30–60),
+  preço esticado, resistência/suporte colado, timeframe maior contra
+  forte, blackout USD, dados desatualizados e limites de exposição/
+  cooldown. EMA/checklist/confluência/estrutura e restantes
+  indicadores ficam no score e nas razões, sem vetar sozinhos. Sem
+  garantia de quantidade nem de resultado.
 - **Sem operações de 15m:** a rotação de timeframes passa a ser só
   **30m**, 1h e 4h (de dia: 6× 30m, 5× 1h, 4× 4h; à noite o BTC:
   5× 30m, 3× 1h, 1× 4h). Não muda a quantidade — são os mesmos
@@ -25,15 +24,17 @@ O que fica a funcionar:
 - Cada operação VIP é acompanhada do início ao fim: quando o preço toca no
   **TP1, TP2 ou TP3**, o bot avisa no canal privado (**✅ TP1 atingido**, etc.,
   em resposta à mensagem da operação); se bater no **SL**, avisa também
-  (**🛑 SL atingido**). No fim (TP3 ou SL) manda **⏳ À espera do próximo momento certo**.
+  (**🛑 SL atingido**). No fim (TP3 ou SL) manda **⏳ À espera do próximo sinal**.
   Cada aviso sai uma única vez, mesmo que o site reinicie.
-- **Foto do gráfico real de cada operação:** logo na abertura e depois do
-  fecho (TP3 ou SL), o bot manda no canal privado uma imagem do gráfico ao
+- **Foto do gráfico real de cada operação:** sempre logo na abertura e depois de
+  qualquer fecho (TP3, SL, breakeven ou stop protegido), o bot manda no
+  canal privado uma imagem do gráfico ao
   vivo — velas verdes/vermelhas reais da mesma fonte pública, zona verde
   (Entry→TP3), zona vermelha (Entry→SL) e linhas Entry/TP1/TP2/TP3/SL com
   os preços marcados. É a foto para explicares às pessoas de onde veio o
   resultado: no TP3 vês o preço atravessar a zona verde; no SL vês o preço
-  voltar à zona vermelha. A foto do fecho sai uma única vez; se a fonte de
+  voltar à zona vermelha. A foto do fecho leva uma seta bem visível a dizer
+  **COMPLETO**, a apontar para o ponto onde a operação fechou. A foto do fecho sai uma única vez; se a fonte de
   velas falhar nesse momento, o bot tenta outra vez no minuto seguinte —
   nunca manda gráfico inventado.
 - **Stop Loss mais longe um pouco:** a distância do SL passou de 1,2× para
@@ -106,9 +107,9 @@ entra no canal VIP e olha para o endereço da página — o número que começa 
    **de hora a hora, 24h** (BTC também 23:00–07:00 e fim de semana; ouro
    só 08:00–22:00 em dias úteis), até 15 sinais publicados por dia no total
    Abre o site perto de um desses horários para o Render estar acordado e vê
-   o sinal aparecer no canal VIP. Só publica nos momentos certos: se nesse
-   horário o mercado estiver fraco/misto, não sai nada nessa hora (é de
-   propósito, sem abrir muitas). Também não sai se a fonte de mercado
+   o sinal aparecer no canal VIP. Abre na maioria dos horários com sinal
+   decente; só fica retido se bater numa trava de segurança. Também não
+   sai se a fonte de mercado
    falhar ou o serviço estiver a dormir para lá da janela desse horário.
 
 ## Como fica o dia a dia
@@ -117,7 +118,7 @@ entra no canal VIP e olha para o endereço da página — o número que começa 
 3. Painel Admin → **✅ Aceitar / Ativar VIP** → aparece o convite único → envias-lhe
    o link (ele também o vê no dashboard do site).
 4. Ele entra no canal VIP privado e passa a receber até 15 sinais/dia lá
-   (só nos momentos certos; BTC 24h, ouro 08:00–22:00 dias úteis) e até 15 sinais/dia no site.
+   (BTC 24h, ouro 08:00–22:00 dias úteis) e até 15 sinais/dia no site.
 
 Se despromoveres alguém de VIP no painel, o convite ainda não usado é anulado.
 Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
@@ -130,19 +131,16 @@ Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
   duplica e nunca publica sinais inventados. Isto vale também para o BTC
   à noite: 24h é o horário do bot, mas com o site a dormir a noite toda os
   sinais da madrugada falham esses horários (sem rajada de manhã).
-- **Só nos momentos certos (filtro profissional equilibrado):** confiança
-  ≥ 65 coerente com o score, tendência EMA alinhada, confluência 3/4,
-  RSI compra 40–70 / venda 30–60 (não persegue entrada tardia — um BUY
-  com RSI 72 fica à espera de pullback e pode sair ainda na mesma
-  janela), preço não esticado da EMA21, estrutura não contra e
-  timeframe maior graduado (forte contra trava; fraco contra só com
-  confiança ≥75; volume do ouro/PAXG sem veto),
-  confirmação em vela fechada, sem oposta no mesmo ativo em
-  <4h nem duplicada em <2h no mesmo sítio. Retém os fracos e os tardios
-  sem ficar horas sem sair como no filtro forte completo,
-  mas a quantidade depende do mercado: dia bom pode aproximar-se dos 15,
-  dia fraco pode dar poucos. Nada garante acertos; SL continua possível.
-  Gestão de risco sempre.
+- **Como no início (só travas de segurança):** confiança ≥ 58
+  coerente com o score, |score| ≥ 15, RSI compra 40–70 / venda 30–60,
+  preço não esticado da EMA21, resistência/suporte não colado,
+  timeframe maior contra forte trava (fraco não veta), blackout USD,
+  dados válidos, sem oposta no mesmo ativo em <4h nem duplicada em
+  <2h no mesmo sítio, exposição/cooldown como estavam. EMA,
+  checklist, confluência, estrutura e restantes indicadores ficam no
+  score/razões sem vetar. Abre na maioria dos horários com sinal
+  decente, sem garantia de acertos nem de resultado positivo; SL
+  continua possível. Gestão de risco sempre.
 - Se a fonte de preços (Binance/Kraken pública) falhar num horário, esse sinal
   não é publicado com preços inventados; tenta outra vez dentro da janela.
 - O convite único vale 7 dias e só para 1 pessoa. Se expirar ou se gastar,
@@ -177,8 +175,8 @@ volume, níveis e estrutura.
 - **Volume (só se a fonte o der de forma fiável):** volume relativo,
   OBV, MFI, VWAP da sessão UTC. Sem volume fiável fica neutro. O volume
   do ouro (proxy PAXG) nunca veta um sinal VIP — só bónus/malus no
-  score/checklist; o BTC com volume fiável mantém a trava de volume
-  demasiado baixo (<0,3× a mediana) e de MFI extremo.
+  score/checklist; volume/MFI também já não vetam no BTC (calibração
+  "como no início", 17/12/2026).
 - **Níveis/estrutura:** suporte/resistência de swings, pivots clássicos
   do dia anterior, Donchian 20, Fibonacci (zona dourada 38,2–61,8%),
   HH/HL/LH/LL, BOS, CHoCH, liquidity sweep, FVG, order block.
@@ -209,5 +207,5 @@ volume, níveis e estrutura.
   pode atrasar horários; notícias RSS não são feed institucional em
   tempo real; sem order flow, spread real da corretora, execução
   broker/slippage nem backtest longo validado. Mais indicadores não
-  garantem acertos nem lucro. Esperado: cerca de 4–9 sinais/dia em dia
-  normal (até 15 em dia bom), sem garantia.
+  garantem acertos nem lucro. Esperado: abre na maioria dos horários com sinal decente
+  (até 15/dia), sem garantia de quantidade nem de resultado.
