@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   createTelegramVip, parseVipChannelId, vipSlotFor, formatVipSignal, VIP_SLOTS,
   SLOT_WINDOW_MINUTES, assessVipMoment, assessActiveExposure,
+  assessGlobalExposure, assessRiskCooldown, tradeStats,
   VIP_MIN_CONFIDENCE, VIP_DAILY_LIMIT, VIP_RSI_BUY_MAX, VIP_RSI_SELL_MIN,
 } from './telegram-vip.js';
 
@@ -195,7 +196,7 @@ test('publicação VIP deduplicada: mesmo horário não repete, horário seguint
   assert.equal(sends.length, 2);
   for (const s of sends) {
     assert.equal(s.payload.chat_id, Number(CHANNEL_ID)); // privado, nunca o público
-    assert.match(s.payload.text, /BLACK DIAMOND VIP/);
+    assert.match(s.payload.text, /BLACK DIAMOND 5\.0 VIP/);
     assert.match(s.payload.text, /Entry/);
     assert.match(s.payload.text, /Stop Loss/);
     assert.match(s.payload.text, /TP1/);
@@ -610,7 +611,8 @@ test('SL fecha a operação (long e short) com aviso e espera de novo sinal', as
   assert.match(sends(m2.bot).at(-1).payload.text, /TP1 atingido/);
   pr2.price = 91100;
   assert.equal((await m2.vip.monitorTrades(WED)).alerts, 2);
-  assert.match(sends(m2.bot).at(-2).payload.text, /SL atingido/);
+  // 5.0: TP1 já tinha movido o stop para breakeven — fecha BE, não SL.
+  assert.match(sends(m2.bot).at(-2).payload.text, /Breakeven atingido/);
 });
 
 test('fonte indisponível não dispara TP/SL; recupera no ciclo seguinte', async () => {
@@ -786,7 +788,9 @@ test('TELEGRAM_VIP_CHART desligado: sem fotos, avisos iguais', async () => {
 test('BTC publica à noite (24h) e o limite de 15/dia no total é respeitado', async () => {
   const asked = [];
   let n = 0;
+  const q = memoryQ();
   const { vip, bot } = makeVip({
+    q,
     getSignal: async (asset, timeframe) => {
       asked.push(`${asset} ${timeframe}`);
       return { ...fakeSignal(`SIG-${++n}`), asset, timeframe };
@@ -804,9 +808,97 @@ test('BTC publica à noite (24h) e o limite de 15/dia no total é respeitado', a
   for (let h = 8; h <= 22; h++) {
     const r = await vip.publishDue(new Date(`2026-12-18T${String(h).padStart(2, '0')}:05:00Z`));
     assert.equal(r.posted, true, `slot ${h}:00`);
+    // Operações anteriores fecham entretanto (teto 5.0 de abertas é
+    // separado do limite de 15 publicações/dia).
+    await q("UPDATE telegram_vip_trades SET status='CLOSED', closed_at='2026-12-18T00:00:00.000Z'");
   }
   assert.match(sends(bot).at(-1).payload.text, /sinal 15\/15/);
   const over = await vip.publishDue(new Date('2026-12-18T23:05:00Z'));
   assert.equal(over.skipped, 'daily-limit');
   assert.equal(sends(bot).length, 16); // 1 da madrugada + 15 do dia
+});
+
+
+test('5.0: travas de nível colado, lateral, volume e checklist', () => {
+  const base = fakeSignal();
+  const withInd = (extra) => ({ ...base,
+    indicators: { ...base.indicators, ...extra },
+    checklistSummary: { favorable: 5, against: 0, neutral: 1 } });
+  assert.equal(assessVipMoment(withInd({
+    adx: 30, regime: 'tendência', roomToResistanceAtr: 1.2,
+    volumeReliable: true, volumeRatio: 1.1, supertrend: 'bullish',
+  })).ok, true);
+  assert.match(assessVipMoment(withInd({ roomToResistanceAtr: 0.1 })).reasons.join(' '),
+    /resistência colada/);
+  assert.match(assessVipMoment(withInd({ regime: 'lateral', adx: 10 })).reasons.join(' '),
+    /lateral/);
+  assert.match(assessVipMoment(withInd({
+    volumeReliable: true, volumeRatio: 0.1 })).reasons.join(' '), /volume/);
+  assert.match(assessVipMoment({ ...withInd({}),
+    checklistSummary: { favorable: 2, against: 1, neutral: 3 } }).reasons.join(' '),
+    /checklist/);
+});
+
+test('5.0: exposição global, circuit breaker e journal', () => {
+  const sig = fakeSignal();
+  const active = Array.from({ length: 6 }, (_, i) => ({
+    asset: i % 2 ? 'BTCUSD' : 'XAUUSD', direction: 'BUY' }));
+  assert.equal(assessGlobalExposure(sig, active).ok, false);
+  const at = new Date('2026-12-17T12:00:00Z');
+  const sl = (h) => ({ outcome: 'SL', sl_hit: 1, tp1_hit: 0,
+    closed_at: new Date(at.getTime() - h * 3600e3).toISOString() });
+  assert.equal(assessRiskCooldown({ confidenceScore: 70 }, [sl(1)], at).ok, true,
+    'uma perda não bloqueia');
+  assert.equal(assessRiskCooldown({ confidenceScore: 70 }, [sl(1), sl(2)], at).ok, false);
+  assert.equal(assessRiskCooldown({ confidenceScore: 90 },
+    [sl(1), sl(2), sl(3)], at).ok, false, '3 SL seguidos = pausa');
+  assert.equal(assessRiskCooldown({ confidenceScore: 90 }, [], at, -3).ok, false);
+  const stats = tradeStats([
+    { status: 'CLOSED', outcome: 'TP3', result_r: 2 },
+    { status: 'CLOSED', outcome: 'SL', result_r: -1 },
+    { status: 'CLOSED', outcome: 'BE', result_r: 0.33 },
+  ]);
+  assert.equal(stats.closed, 3);
+  assert.equal(stats.avgResultR, 0.44);
+});
+
+test('5.0: TP1 move stop para breakeven e fecha BE, sem duplicar', async () => {
+  let price = 2661; // acima do TP1 (2660.9)
+  const { vip, bot } = makeVip({ getPrice: async () => ({ price }) });
+  await vip.publishDue(WED);
+  assert.equal((await vip.monitorTrades(WED)).alerts, 1); // TP1
+  assert.match(sends(bot).at(-1).payload.text, /breakeven/i);
+  price = 2650; // volta à entrada (2650.5)
+  assert.equal((await vip.monitorTrades(WED)).alerts, 2); // BE + espera
+  assert.match(sends(bot).at(-2).payload.text, /Breakeven atingido/);
+  assert.match(sends(bot).at(-1).payload.text, /Breakeven/);
+  assert.equal((await vip.monitorTrades(WED)).alerts, 0);
+  const stats = await vip.getStats();
+  assert.equal(stats.BE, 1);
+  assert.equal(stats.avgResultR, 0.33);
+});
+
+test('5.0: TP2 protege stop no TP1 e fecha TRAIL', async () => {
+  let price = 2672; // acima do TP2 (2671.3), abaixo do TP3
+  const { vip, bot } = makeVip({ getPrice: async () => ({ price }) });
+  await vip.publishDue(WED);
+  assert.equal((await vip.monitorTrades(WED)).alerts, 2); // TP1+TP2
+  assert.match(sends(bot).at(-1).payload.text, /stop protegido no TP1/i);
+  price = 2660; // volta abaixo do TP1 (2660.9)
+  assert.equal((await vip.monitorTrades(WED)).alerts, 2); // TRAIL + espera
+  assert.match(sends(bot).at(-2).payload.text, /Stop protegido atingido/);
+  const stats = await vip.getStats();
+  assert.equal(stats.TRAIL, 1);
+  assert.equal(stats.avgResultR, 1.33);
+});
+
+test('5.0: blackout de notícia USD retém sem reclamar o horário', async () => {
+  const { vip, bot } = makeVip({
+    getBlackout: async () => ({ blocked: true,
+      reason: 'blackout de notícia USD alto impacto: CPI',
+      event: { title: 'CPI' } }),
+  });
+  const r = await vip.publishDue(WED);
+  assert.equal(r.skipped, 'news-blackout');
+  assert.equal(sends(bot).length, 0);
 });

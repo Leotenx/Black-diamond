@@ -1,4 +1,4 @@
-// BLACK DIAMOND — canal VIP privado no Telegram.
+// BLACK DIAMOND 5.0 — canal VIP privado no Telegram.
 //
 // Duas funções, ambas só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
 // definidos no Render (Environment). Sem qualquer um deles, fica desligado
@@ -293,6 +293,62 @@ export function assessVipMoment(signal) {
     }
   }
 
+  // ---- Travas 5.0 (só quando o motor novo fornece os campos; sinais
+  // antigos/sem campos não são bloqueados por ausência de dados) ----
+  if (signal.dataQuality && signal.dataQuality.ok === false) {
+    reasons.push(`dados de mercado inválidos/desatualizados: ${(signal.dataQuality.issues || []).join('; ')}`);
+  }
+  const adxVal = num(ind.adx);
+  const breakout = ind.donchianBreakout === (buy ? 'bullish' : 'bearish') ||
+                   ind.bos === (buy ? 'bullish' : 'bearish');
+  if (ind.regime === 'lateral' && adxVal !== null && adxVal < 15 && !breakout) {
+    reasons.push(`regime lateral (ADX ${adxVal}) sem rompimento — não forçar tendência`);
+  }
+  const room = buy ? num(ind.roomToResistanceAtr) : num(ind.roomToSupportAtr);
+  if (room !== null && room < 0.35) {
+    reasons.push(buy
+      ? `resistência colada (${room}× ATR) — pouco espaço para TP1`
+      : `suporte colado (${room}× ATR) — pouco espaço para TP1`);
+  }
+  if (ind.volumeReliable && num(ind.volumeRatio) !== null && num(ind.volumeRatio) < 0.3) {
+    reasons.push(`volume demasiado baixo (${ind.volumeRatio}× a mediana)`);
+  }
+  const mfiVal = num(ind.mfi);
+  if (mfiVal !== null && ((buy && mfiVal > 85) || (sell && mfiVal < 15))) {
+    reasons.push(`MFI ${mfiVal} em extremo — entrada tardia`);
+  }
+  const stochK = num(ind.stochasticK);
+  if (stochK !== null && ((buy && stochK > 90) || (sell && stochK < 10))) {
+    reasons.push(`Stochastic ${stochK} em extremo — entrada tardia`);
+  }
+  const percentB = num(ind.bollingerPercentB);
+  if (percentB !== null && ((buy && percentB > 1.15) || (sell && percentB < -0.15))) {
+    reasons.push('preço muito fora das Bollinger — esticado');
+  }
+  if (ind.supertrend && adxVal !== null && adxVal >= 20 &&
+      ((buy && ind.supertrend === 'bearish') || (sell && ind.supertrend === 'bullish'))) {
+    reasons.push('Supertrend contra com ADX forte');
+  }
+  if (ind.choch && ((buy && ind.choch === 'bearish') || (sell && ind.choch === 'bullish'))) {
+    reasons.push('CHoCH contra a direção');
+  }
+  if (ind.divergence && ((buy && ind.divergence === 'bearish') ||
+      (sell && ind.divergence === 'bullish')) && (conf === null || conf < 75)) {
+    reasons.push('divergência RSI contra sem confiança forte');
+  }
+  if (num(ind.volatilityPercentile) !== null && num(ind.volatilityPercentile) >= 97 &&
+      num(ind.atrPct) !== null && num(ind.atrPct) > 1.5) {
+    reasons.push('volatilidade extrema — esperar normalizar');
+  }
+  const summary = signal.checklistSummary;
+  if (summary && Number.isFinite(Number(summary.favorable))) {
+    if (Number(summary.against) >= 3) {
+      reasons.push(`checklist 5.0 com ${summary.against} categorias contra`);
+    } else if (Number(summary.favorable) < 3) {
+      reasons.push(`checklist 5.0 fraco (${summary.favorable}/6 categorias a favor)`);
+    }
+  }
+
   return { ok: reasons.length === 0, reasons };
 }
 
@@ -322,26 +378,113 @@ export function assessActiveExposure(signal, activeTrades = [], at = new Date())
   return { ok: reasons.length === 0, reasons };
 }
 
+export const VIP_MAX_ACTIVE_TRADES = 6;
+export const VIP_MAX_ACTIVE_PER_ASSET = 2;
+export const VIP_MAX_ACTIVE_SAME_DIRECTION = 3;
+// Risco global 5.0: teto de operações abertas (total/ativo/direção),
+// para não empilhar exposição correlacionada. Junta-se às regras por
+// ativo de assessActiveExposure (oposta <4h, duplicada <2h).
+export function assessGlobalExposure(signal, activeTrades = []) {
+  const reasons = [];
+  const active = (activeTrades || []).filter(Boolean);
+  if (active.length >= VIP_MAX_ACTIVE_TRADES) {
+    reasons.push(`já há ${active.length} operações abertas (máximo ${VIP_MAX_ACTIVE_TRADES})`);
+  }
+  const sameAsset = active.filter((t) => t.asset === signal?.asset).length;
+  if (sameAsset >= VIP_MAX_ACTIVE_PER_ASSET) {
+    reasons.push(`já há ${sameAsset} operações abertas em ${signal?.asset}`);
+  }
+  const sameDir = active.filter((t) => t.direction === signal?.direction).length;
+  if (sameDir >= VIP_MAX_ACTIVE_SAME_DIRECTION) {
+    reasons.push(`já há ${sameDir} operações ${signal?.direction} abertas — risco correlacionado`);
+  }
+  return { ok: reasons.length === 0, reasons };
+}
+
+// Circuit breaker profissional: 2 SL completos recentes sobem a fasquia
+// (confiança >= 75); 3 SL seguidos fazem pausa de 4h; -3R no dia pausa
+// o resto do dia. Uma perda sozinha nunca bloqueia o dia.
+export function assessRiskCooldown(signal, recentClosed = [], at = new Date(), dayResultR = null) {
+  const reasons = [];
+  const now = at instanceof Date ? at.getTime() : Number(at);
+  const closed = [...(recentClosed || [])]
+    .filter((t) => t && t.closed_at && Number.isFinite(Date.parse(t.closed_at)))
+    .sort((a, b) => Date.parse(b.closed_at) - Date.parse(a.closed_at));
+  const isFullSl = (t) => t.outcome === 'SL' ||
+    (Number(t.sl_hit) === 1 && !Number(t.tp1_hit) && !t.outcome);
+  let streak = 0;
+  for (const t of closed) { if (isFullSl(t)) streak++; else break; }
+  const lastSl = closed.find(isFullSl);
+  if (streak >= 3 && lastSl && now - Date.parse(lastSl.closed_at) < 4 * 3600e3) {
+    reasons.push(`${streak} SL seguidos — pausa de risco de 4h`);
+  }
+  const recentSls = closed.filter((t) => isFullSl(t) &&
+    now - Date.parse(t.closed_at) < 6 * 3600e3).length;
+  if (recentSls >= 2 && Number(signal?.confidenceScore) < 75) {
+    reasons.push(`${recentSls} SL nas últimas 6h — só sinais com confiança >= 75`);
+  }
+  if (dayResultR !== null && Number.isFinite(Number(dayResultR)) && Number(dayResultR) <= -3) {
+    reasons.push(`limite de risco do dia atingido (${Number(dayResultR).toFixed(1)}R) — pausa até amanhã`);
+  }
+  return { ok: reasons.length === 0, reasons, streak };
+}
+
+// Journal honesto a partir das operações fechadas guardadas. result_r é
+// ponderado por parciais em terços (TP1/TP2/TP3); sem amostra, sem números.
+export function tradeStats(trades = []) {
+  const closed = (trades || []).filter((t) => t &&
+    (t.status === 'CLOSED' || t.outcome || Number(t.tp3_hit) || Number(t.sl_hit)));
+  const outcomeOf = (t) => t.outcome || (Number(t.tp3_hit) ? 'TP3' : 'SL');
+  const counts = { TP3: 0, SL: 0, BE: 0, TRAIL: 0 };
+  let resultSum = 0, resultN = 0;
+  for (const t of closed) {
+    const o = outcomeOf(t);
+    if (counts[o] !== undefined) counts[o]++;
+    if (Number.isFinite(Number(t.result_r)) && t.result_r !== null) {
+      resultSum += Number(t.result_r); resultN++;
+    }
+  }
+  return {
+    closed: closed.length, ...counts,
+    avgResultR: resultN ? +(resultSum / resultN).toFixed(2) : null,
+    totalResultR: resultN ? +resultSum.toFixed(2) : null,
+  };
+}
+
 export function formatVipSignal(signal, slot) {
   const pair = signal.asset === 'XAUUSD' ? '🥇 XAU/USD — GOLD' : '₿ BTC/USD — BITCOIN';
   const dir = signal.direction === 'BUY' ? '🟢 BUY' : '🔴 SELL';
-  const reasons = (signal.reasons || []).slice(0, 8).map((r) => `• ${esc(r)}`).join('\n');
+  const reasons = (signal.reasons || []).slice(0, 7).map((r) => `• ${esc(r)}`).join('\n');
+  const ind = signal.indicators || {};
+  const levelsLine = (ind.nearestResistance || ind.nearestSupport)
+    ? `🧱 Resistência: <b>${esc(ind.nearestResistance ?? '—')}</b> · Suporte: <b>${esc(ind.nearestSupport ?? '—')}</b>` +
+      (ind.regime ? ` · Regime: ${esc(ind.regime)}` : '')
+    : '';
+  const stats = slot?.stats;
+  const statsLine = stats && stats.closed >= 10
+    ? `📓 Journal: ${stats.closed} fechadas · TP3 ${stats.TP3} · SL ${stats.SL}` +
+      (stats.avgResultR !== null ? ` · média ${stats.avgResultR}R` : '') +
+      ' (passado não garante futuro)'
+    : '';
   const htf = signal.higherTimeframe;
   const htfLine = htf && !htf.unavailable && htf.trend
     ? `🧭 Timeframe maior (${esc(htf.timeframe)}): tendência ` +
       `${htf.trend === 'bullish' ? 'de alta' : htf.trend === 'bearish' ? 'de baixa' : 'neutra (não contra)'}`
     : '';
   return [
-    `💎 <b>BLACK DIAMOND VIP</b> · ${esc(slot?.time || '')} · sinal ${slot?.signalNumber ?? Math.min((slot?.index ?? 0) + 1, VIP_DAILY_LIMIT)}/${VIP_DAILY_LIMIT}`,
+    `💎 <b>BLACK DIAMOND 5.0 VIP</b> · ${esc(slot?.time || '')} · sinal ${slot?.signalNumber ?? Math.min((slot?.index ?? 0) + 1, VIP_DAILY_LIMIT)}/${VIP_DAILY_LIMIT}`,
     `<b>${pair} · ${esc(signal.timeframe)}</b>`,
     `${dir} · Confidence score técnico: <b>${esc(signal.confidenceScore)}/100</b>`,
-    '💎 Momento certo: tendência e indicadores alinhados — sem abrir muitas.',
+    '💎 Momento certo: checklist profissional alinhado — sem abrir muitas.',
     htfLine,
+    levelsLine,
     '',
     `🎯 Entry: <b>${esc(signal.entry)}</b>`,
     `🛑 Stop Loss: <b>${esc(signal.stopLoss)}</b>`,
     `✅ TP1: <b>${esc(signal.takeProfit1)}</b> · TP2: <b>${esc(signal.takeProfit2)}</b> · TP3: <b>${esc(signal.takeProfit3)}</b>`,
     `⚖️ Risco/Recompensa: ${esc(signal.riskReward)}`,
+    '🛡️ Gestão 5.0 sugerida: parcial no TP1 + stop no breakeven; parcial no TP2 + stop protegido no TP1; resto até TP3.',
+    statsLine,
     reasons ? `\n<b>Razões técnicas</b>\n${reasons}` : '',
     signal.source ? `\nFonte: ${esc(signal.source)}` : '',
     '',
@@ -373,9 +516,11 @@ export function formatTpAlert(trade, level, price) {
     `✅ <b>TP${level} atingido</b> — ${tradeRef(trade)}`,
     `🎯 TP${level}: <b>${fmtPrice(trade.asset, target)}</b>` +
       (Number.isFinite(Number(price)) ? ` · Preço atual: <b>${fmtPrice(trade.asset, price)}</b>` : ''),
-    level < 3
-      ? `A operação continua aberta para o TP${level + 1}.`
-      : 'Último alvo da operação atingido.',
+    level === 1
+      ? `Gestão 5.0: parcial de 1/3 sugerida e stop movido para breakeven (${fmtPrice(trade.asset, trade.entry)}). Continua para o TP2.`
+      : level === 2
+        ? `Gestão 5.0: parcial de 1/3 sugerida e stop protegido no TP1 (${fmtPrice(trade.asset, trade.tp1)}). Continua para o TP3.`
+        : 'Último alvo atingido. Gestão 5.0: fechar o resto.',
     'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
   ].join('\n');
 }
@@ -390,9 +535,27 @@ export function formatSlAlert(trade, price) {
   ].join('\n');
 }
 
+export function formatProtectedAlert(trade, outcome, price) {
+  const stop = outcome === 'BE' ? trade.entry : trade.tp1;
+  return [
+    outcome === 'BE'
+      ? `🛡️ <b>Breakeven atingido</b> — ${tradeRef(trade)}`
+      : `🛡️ <b>Stop protegido atingido</b> — ${tradeRef(trade)}`,
+    `🛡️ Stop ativo: <b>${fmtPrice(trade.asset, stop)}</b>` +
+      (Number.isFinite(Number(price)) ? ` · Preço atual: <b>${fmtPrice(trade.asset, price)}</b>` : ''),
+    outcome === 'BE'
+      ? 'TP1 já tinha sido atingido; o resto fechou na entrada. Capital protegido.'
+      : 'TP2 já tinha sido atingido; o resto fechou no TP1. Lucro parcial protegido.',
+    'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
+  ].join('\n');
+}
+
+const outcomeLabel = (outcome) => outcome === 'TP3' ? '✅ TP3'
+  : outcome === 'BE' ? '🛡️ Breakeven'
+  : outcome === 'TRAIL' ? '🛡️ Stop protegido' : '🛑 SL';
 export function formatWaitingAlert(trade, outcome) {
   return [
-    `🏁 <b>Operação fechada</b> (${outcome === 'TP3' ? '✅ TP3' : '🛑 SL'}) — ${tradeRef(trade)}`,
+    `🏁 <b>Operação fechada</b> (${outcomeLabel(outcome)}) — ${tradeRef(trade)}`,
     '⏳ À espera do próximo momento certo. O próximo sinal VIP sai quando estiver certo.',
     'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
   ].join('\n');
@@ -408,12 +571,16 @@ export function formatChartCaption(trade, outcome = 'OPEN', price = null, source
   const tp3 = trade.tp3 ?? trade.takeProfit3;
   const head = outcome === 'OPEN'
     ? `📊 <b>Gráfico real da operação</b> — ${tradeRef(trade)}`
-    : `📊 <b>Gráfico real do fecho (${outcome === 'TP3' ? '✅ TP3' : '🛑 SL'})</b> — ${tradeRef(trade)}`;
+    : `📊 <b>Gráfico real do fecho (${outcomeLabel(outcome)})</b> — ${tradeRef(trade)}`;
   const result = outcome === 'OPEN'
     ? 'É deste gráfico que saem os níveis: zona verde Entry→TP3, zona vermelha Entry→SL.'
     : outcome === 'TP3'
       ? 'Resultado: o preço atravessou a zona verde até ao TP3. É daqui que vem o resultado.'
-      : 'Resultado: o preço voltou à zona vermelha e bateu no SL. Gestão de risco sempre.';
+      : outcome === 'BE'
+        ? 'Resultado: TP1 atingido, stop no breakeven e o preço voltou à entrada. Capital protegido.'
+        : outcome === 'TRAIL'
+          ? 'Resultado: TP2 atingido, stop protegido no TP1 e o preço voltou aí. Lucro parcial protegido.'
+          : 'Resultado: o preço voltou à zona vermelha e bateu no SL. Gestão de risco sempre.';
   return [
     head,
     result,
@@ -467,6 +634,7 @@ export function createTelegramVip(options = {}) {
   const getSignal = options.getSignal;
   const getPrice = options.getPrice;
   const getCandles = options.getCandles;
+  const getBlackout = options.getBlackout;
   const chartEnabled = options.chartEnabled ??
     !['0', 'off', 'false'].includes(String(env.TELEGRAM_VIP_CHART ?? '').trim().toLowerCase());
   const nowFn = options.now || (() => new Date());
@@ -514,6 +682,17 @@ export function createTelegramVip(options = {}) {
         await q(`UPDATE telegram_vip_trades SET chart_sent=0
                   WHERE status='ACTIVE' AND COALESCE(close_notified,0)=0`)
           .catch(() => {});
+        // Colunas 5.0 (gestão/journal): adicionadas sem apagar histórico.
+        for (const col of [
+          'active_stop REAL', 'breakeven_hit INTEGER DEFAULT 0',
+          'trailing_hit INTEGER DEFAULT 0', 'outcome TEXT',
+          'result_r REAL', 'closed_price REAL',
+          'max_favorable_r REAL DEFAULT 0', 'max_adverse_r REAL DEFAULT 0',
+        ]) {
+          await q(`ALTER TABLE telegram_vip_trades ADD COLUMN ${col}`).catch(() => {});
+        }
+        await q(`UPDATE telegram_vip_trades SET active_stop=stop_loss
+                  WHERE status='ACTIVE' AND active_stop IS NULL`).catch(() => {});
       })().catch((e) => { tablesReady = null; throw e; });
     }
     return tablesReady;
@@ -654,6 +833,15 @@ export function createTelegramVip(options = {}) {
     return true;
   }
 
+  async function getStats() {
+    try {
+      await ensureTables();
+      const rows = await q(
+        "SELECT * FROM telegram_vip_trades WHERE status='CLOSED' ORDER BY closed_at");
+      return tradeStats(rows);
+    } catch { return tradeStats([]); }
+  }
+
   // Publica o sinal do horário atual, se houver e ainda não tiver sido
   // publicado. Devolve um resumo; erros nunca derrubam o site.
   async function publishDue(at = nowFn()) {
@@ -680,6 +868,22 @@ export function createTelegramVip(options = {}) {
         return { ok: true, skipped: 'daily-limit', slot };
       }
       slot.signalNumber = postedCount + 1;
+
+      // Blackout 5.0: notícia USD de alto impacto a ±30 min retém o
+      // sinal sem reclamar o horário. Calendário indisponível não
+      // bloqueia com eventos inventados.
+      if (typeof getBlackout === 'function') {
+        try {
+          const blackout = await getBlackout(at);
+          if (blackout?.blocked) {
+            log(`sinal VIP ${slot.time} retido (${blackout.reason}).`);
+            return { ok: true, skipped: 'news-blackout', slot,
+                     reasons: [blackout.reason], event: blackout.event };
+          }
+        } catch (e) {
+          logError(`calendário económico indisponível (sem blackout): ${e.message}`);
+        }
+      }
 
       let signal;
       try {
@@ -721,13 +925,30 @@ export function createTelegramVip(options = {}) {
       // Fica retido sem reclamar o horário (pode sair mais tarde na
       // janela se a operação anterior fechar entretanto).
       const activeTrades = await q(
-        "SELECT asset,direction,entry,created_at FROM telegram_vip_trades WHERE status='ACTIVE' AND asset=?",
-        [signal.asset]);
-      const exposure = assessActiveExposure(signal, activeTrades, at);
+        "SELECT asset,direction,entry,created_at FROM telegram_vip_trades WHERE status='ACTIVE'");
+      const exposureLocal = assessActiveExposure(signal, activeTrades, at);
+      const exposureGlobal = assessGlobalExposure(signal, activeTrades);
+      const exposure = { ok: exposureLocal.ok && exposureGlobal.ok,
+                         reasons: [...exposureLocal.reasons, ...exposureGlobal.reasons] };
       if (!exposure.ok) {
         log(`sinal VIP ${slot.time} retido (exposição ativa): ${exposure.reasons.join('; ')}.`);
         return { ok: true, skipped: 'active-exposure', slot, reasons: exposure.reasons };
       }
+      // Circuit breaker: sequência de SL / limite de risco do dia.
+      const recentClosed = await q(
+        `SELECT * FROM telegram_vip_trades WHERE status='CLOSED'
+          ORDER BY closed_at DESC LIMIT 20`).catch(() => []);
+      const dayRows = await q(
+        `SELECT COALESCE(SUM(result_r),0) AS total FROM telegram_vip_trades
+          WHERE status='CLOSED' AND day=? AND result_r IS NOT NULL`,
+        [slot.day]).catch(() => []);
+      const cooldown = assessRiskCooldown(signal, recentClosed, at,
+        dayRows.length ? Number(dayRows[0].total) : null);
+      if (!cooldown.ok) {
+        log(`sinal VIP ${slot.time} retido (risco): ${cooldown.reasons.join('; ')}.`);
+        return { ok: true, skipped: 'risk-cooldown', slot, reasons: cooldown.reasons };
+      }
+      slot.stats = await getStats();
 
       // Reclama o horário ANTES de enviar: se o Render reiniciar a meio,
       // não duplica (no pior caso perde-se um sinal, nunca repete).
@@ -767,11 +988,11 @@ export function createTelegramVip(options = {}) {
         };
         let stored = true;
         await q(`INSERT INTO telegram_vip_trades(signal_id,day,slot,asset,timeframe,
-                   direction,entry,stop_loss,tp1,tp2,tp3,message_id,status,chart_sent,created_at,updated_at)
-                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                   direction,entry,stop_loss,active_stop,tp1,tp2,tp3,message_id,status,chart_sent,created_at,updated_at)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(signal_id) DO NOTHING`,
                 [signal.id, slot.day, slot.index, signal.asset, signal.timeframe,
-                 signal.direction, ...levels,
+                 signal.direction, levels[0], levels[1], levels[1], levels[2], levels[3], levels[4],
                  trade.message_id, 'ACTIVE', 0, createdAt, nowIso])
           .catch((e) => { stored = false;
             logError(`sinal publicado mas não guardei a operação p/ TP/SL: ${e.message}`); });
@@ -839,9 +1060,31 @@ export function createTelegramVip(options = {}) {
       sent++;
     }
     const nowIso = nowFn().toISOString();
-    await q("UPDATE telegram_vip_trades SET status='CLOSED', closed_at=?, updated_at=? WHERE signal_id=?",
-            [nowIso, nowIso, trade.signal_id]);
+    // Resultado em R ponderado por parciais em terços: TP1=1R, TP2=2R,
+    // TP3=3R; BE fecha o resto a 0R, TRAIL a 1R, SL a -1R.
+    const finalR = outcome === 'TP3' ? 3 : outcome === 'TRAIL' ? 1
+      : outcome === 'BE' ? 0 : -1;
+    let resultR = 0, remaining = 1;
+    if (Number(trade.tp1_hit)) { resultR += 1 / 3; remaining -= 1 / 3; }
+    if (Number(trade.tp2_hit)) { resultR += 2 / 3; remaining -= 1 / 3; }
+    if (outcome === 'TP3' && Number(trade.tp3_hit)) {
+      resultR += 3 / 3; remaining = 0;
+    }
+    resultR = +(resultR + remaining * finalR).toFixed(2);
+    await q(`UPDATE telegram_vip_trades SET status='CLOSED', outcome=?,
+               result_r=?, closed_price=COALESCE(?, closed_price),
+               closed_at=COALESCE(closed_at, ?), updated_at=?
+              WHERE signal_id=?`,
+            [outcome, resultR,
+             Number.isFinite(Number(price)) && price !== null ? Number(price) : null,
+             nowIso, nowIso, trade.signal_id])
+      .catch(async () => {
+        await q("UPDATE telegram_vip_trades SET status='CLOSED', closed_at=?, updated_at=? WHERE signal_id=?",
+                [nowIso, nowIso, trade.signal_id]);
+      });
     trade.status = 'CLOSED';
+    trade.outcome = outcome;
+    trade.result_r = resultR;
     if (!Number(trade.chart_sent)) {
       if (!chartEnabled || typeof getCandles !== 'function') {
         await q('UPDATE telegram_vip_trades SET chart_sent=1, updated_at=? WHERE signal_id=?',
@@ -888,7 +1131,7 @@ export function createTelegramVip(options = {}) {
         `SELECT * FROM telegram_vip_trades
           WHERE status='ACTIVE'
              OR (status='CLOSED' AND COALESCE(chart_sent,0)=0
-                 AND (tp3_hit=1 OR sl_hit=1))
+                 AND (tp3_hit=1 OR sl_hit=1 OR outcome IS NOT NULL))
           ORDER BY created_at`);
       if (!trades.length) return { ok: true, alerts: 0, active: 0 };
 
@@ -916,25 +1159,57 @@ export function createTelegramVip(options = {}) {
           // Fechada com foto do gráfico por enviar (fonte falhou antes):
           // tenta outra vez, sem precisar de preço.
           if (trade.status === 'CLOSED') {
-            alerts += await closeTrade(trade, Number(trade.tp3_hit) ? 'TP3' : 'SL');
+            alerts += await closeTrade(trade,
+              trade.outcome || (Number(trade.tp3_hit) ? 'TP3' : 'SL'),
+              trade.closed_price ?? null);
             continue;
           }
           // Fecho já atingido mas mensagem final por enviar (reinício a
           // meio): envia o "à espera do próximo momento certo" sem precisar de preço.
           if (Number(trade.tp3_hit) || Number(trade.sl_hit)) {
-            alerts += await closeTrade(trade, Number(trade.tp3_hit) ? 'TP3' : 'SL');
+            alerts += await closeTrade(trade,
+              trade.outcome || (Number(trade.tp3_hit) ? 'TP3' : 'SL'),
+              trade.closed_price ?? null);
             continue;
           }
           const info = prices[trade.asset];
           if (!info || info.closed || info.error) continue; // mercado fechado/fonte falhou
           const price = info.price;
           const long = trade.direction === 'BUY';
-          const hitSl = long ? price <= Number(trade.stop_loss)
-                             : price >= Number(trade.stop_loss);
+          // Journal: excursão favorável/adversa em R (só registo).
+          const riskDist = Math.abs(Number(trade.entry) - Number(trade.stop_loss));
+          if (riskDist > 0) {
+            const moveR = (long ? price - Number(trade.entry)
+                                : Number(trade.entry) - price) / riskDist;
+            const mfe = Math.max(Number(trade.max_favorable_r) || 0, moveR);
+            const mae = Math.min(Number(trade.max_adverse_r) || 0, moveR);
+            if (mfe !== Number(trade.max_favorable_r) || mae !== Number(trade.max_adverse_r)) {
+              trade.max_favorable_r = +mfe.toFixed(2);
+              trade.max_adverse_r = +mae.toFixed(2);
+              await q(`UPDATE telegram_vip_trades SET max_favorable_r=?,
+                         max_adverse_r=?, updated_at=? WHERE signal_id=?`,
+                      [trade.max_favorable_r, trade.max_adverse_r,
+                       nowFn().toISOString(), trade.signal_id]).catch(() => {});
+            }
+          }
+          const activeStop = Number.isFinite(Number(trade.active_stop)) &&
+            trade.active_stop !== null ? Number(trade.active_stop)
+            : Number(trade.stop_loss);
+          const hitSl = long ? price <= activeStop : price >= activeStop;
           if (hitSl) {
-            await claimAndSend(trade, 'sl_hit', formatSlAlert(trade, price));
+            // Só é BE/TRAIL se a gestão 5.0 moveu mesmo o stop
+            // (breakeven_hit/trailing_hit); operação antiga com TP1 mas
+            // stop original continua a fechar como SL.
+            const outcome = Number(trade.trailing_hit) ? 'TRAIL'
+              : Number(trade.breakeven_hit) ? 'BE' : 'SL';
+            await q('UPDATE telegram_vip_trades SET outcome=? WHERE signal_id=?',
+                    [outcome, trade.signal_id]).catch(() => {});
+            trade.outcome = outcome;
+            await claimAndSend(trade, 'sl_hit',
+              outcome === 'SL' ? formatSlAlert(trade, price)
+                               : formatProtectedAlert(trade, outcome, price));
             alerts++;
-            alerts += await closeTrade(trade, 'SL', price);
+            alerts += await closeTrade(trade, outcome, price);
             continue;
           }
           for (const level of [1, 2, 3]) {
@@ -944,6 +1219,19 @@ export function createTelegramVip(options = {}) {
             if (!hit) break; // níveis são sequenciais
             await claimAndSend(trade, `tp${level}_hit`, formatTpAlert(trade, level, price));
             alerts++;
+            if (level === 1) {
+              trade.active_stop = Number(trade.entry);
+              await q(`UPDATE telegram_vip_trades SET active_stop=?,
+                         breakeven_hit=1, updated_at=? WHERE signal_id=?`,
+                      [trade.active_stop, nowFn().toISOString(), trade.signal_id])
+                .catch(() => {});
+            } else if (level === 2) {
+              trade.active_stop = Number(trade.tp1);
+              await q(`UPDATE telegram_vip_trades SET active_stop=?,
+                         trailing_hit=1, updated_at=? WHERE signal_id=?`,
+                      [trade.active_stop, nowFn().toISOString(), trade.signal_id])
+                .catch(() => {});
+            }
             log(`TP${level} atingido: ${trade.asset} ${trade.direction} entry ${trade.entry} (preço ${price}).`);
             if (level === 3) {
               alerts += await closeTrade(trade, 'TP3', price);
@@ -981,7 +1269,7 @@ export function createTelegramVip(options = {}) {
       return api;
     }
     stopped = false;
-    log(`ativado: canal VIP privado ${channelId}, convites únicos na aceitação` +
+    log(`BLACK DIAMOND 5.0 ativado: canal VIP privado ${channelId}, convites únicos na aceitação` +
         (publishEnabled ? `, até ${VIP_DAILY_LIMIT} sinais/dia no total só nos momentos certos, de hora a hora 24h (BTC 24h; ouro 08:00–22:00 dias úteis, ${timeZone})`
                         : ' (publicação automática desligada por TELEGRAM_VIP_PUBLISH=0)') +
         `, avisos TP1/TP2/TP3/SL a cada ${checkSeconds}s` +
@@ -1009,7 +1297,7 @@ export function createTelegramVip(options = {}) {
   const api = {
     enabled, channelId, publishEnabled,
     createInviteForUser, getInviteForUser, revokeInviteForUser,
-    publishDue, monitorTrades, start, stop,
+    publishDue, monitorTrades, start, stop, getStats,
     config: { enabled, channelId, publishEnabled, chartEnabled, timeZone },
   };
   return api;

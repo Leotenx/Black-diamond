@@ -1,6 +1,7 @@
 import http from 'node:http';import fs from 'node:fs';import path from 'node:path';
 import crypto from 'node:crypto';import {fileURLToPath} from 'node:url';
-import {DatabaseSync} from 'node:sqlite';import {analyze,higherTimeframeFor,trendBias} from './indicators.js';
+import {DatabaseSync} from 'node:sqlite';import {analyze,higherTimeframeFor,trendBias,validateCandles,BOT_VERSION} from './indicators.js';
+import {createNewsService} from './news.js';
 import {startTelegramCopier} from './telegram-copier.js';
 import {createTelegramVip} from './telegram-vip.js';
 const root=path.dirname(fileURLToPath(import.meta.url)); // flat: tudo na raiz
@@ -51,7 +52,7 @@ function initDb(){
   .catch(e=>{initDone=null;throw e});
  return initDone;
 }
-console.log(usePg?'BLACK DIAMOND: base de dados Neon (persistente)':'BLACK DIAMOND: SQLite local (sem DATABASE_URL)');
+console.log(usePg?'BLACK DIAMOND 5.0: base de dados Neon (persistente)':'BLACK DIAMOND 5.0: SQLite local (sem DATABASE_URL)');
 
 const hashPw=p=>{const s=crypto.randomBytes(16).toString('hex');return s+':'+crypto.scryptSync(p,s,64).toString('hex')};
 const checkPw=(p,h)=>{try{const[s,x]=String(h).split(':');return crypto.timingSafeEqual(Buffer.from(x,'hex'),crypto.scryptSync(p,s,64))}catch{return false}};
@@ -74,8 +75,23 @@ async function usedToday(u){const rows=await q('SELECT COUNT(*) n FROM unlocks W
 
 // ---- Market data: free public sources, no invented prices ----
 const cache=new Map();
-async function candles(asset,tf){
- const key=asset+tf;const hit=cache.get(key);if(hit&&Date.now()-hit.at<60000)return hit.data;
+const newsService=createNewsService();
+function assertCandles(cs,tf){const v=validateCandles(cs,tf,Date.now());
+ if(!v.ok)throw new Error('Dados de mercado inválidos/desatualizados: '+v.issues.join('; '))}
+// Qualidade de dados 5.0: ordena, remove duplicados e velas incoerentes.
+// Velas antigas reais só servem para foto de fecho (allowStale), nunca
+// para abrir sinal nem disparar TP/SL.
+function cleanCandles(raw){
+ const byT=new Map();
+ for(const k of raw||[]){
+  const c={t:Number(k.t),o:Number(k.o),h:Number(k.h),l:Number(k.l),c:Number(k.c),v:Number(k.v)};
+  if([c.t,c.o,c.h,c.l,c.c].every(Number.isFinite)&&c.c>0&&c.h>=Math.max(c.o,c.c)&&c.l<=Math.min(c.o,c.c)&&c.h>=c.l)
+   byT.set(c.t,c);
+ }
+ return[...byT.values()].sort((a,b)=>a.t-b.t);
+}
+async function candles(asset,tf,opts={}){
+ const key=asset+tf;const hit=cache.get(key);if(hit&&Date.now()-hit.at<60000){if(!opts.allowStale)assertCandles(hit.data.candles,tf);return hit.data}
  const interval={'30m':'30m','1h':'1h','4h':'4h','1d':'1d'}[tf];
  const symbols=asset==='BTCUSD'?['BTCUSDT']:['XAUUSDT','PAXGUSDT'];
  let lastErr;
@@ -83,8 +99,8 @@ async function candles(asset,tf){
   for(const base of ['https://api.binance.com/api/v3/klines','https://fapi.binance.com/fapi/v1/klines']){
    try{const r=await fetch(`${base}?symbol=${sym}&interval=${interval}&limit=200`,{signal:AbortSignal.timeout(8000)});
     if(!r.ok)throw new Error(r.status);const raw=await r.json();
-    const data=raw.map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
-    if(data.length<60)throw new Error('poucos dados');
+    const data=cleanCandles(raw.map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]})));
+    if(data.length<60)throw new Error('poucos dados');if(!opts.allowStale)assertCandles(data,tf);
     const out={candles:data,source:`Binance pública (${sym})`};cache.set(key,{at:Date.now(),data:out});return out;
    }catch(e){lastErr=e}
   }
@@ -93,8 +109,8 @@ async function candles(asset,tf){
  try{const pair=asset==='BTCUSD'?'XBTUSD':'PAXGUSD',mins={'30m':30,'1h':60,'4h':240,'1d':1440}[tf];
   const r=await fetch(`https://api.kraken.com/0/public/OHLC?pair=${pair}&interval=${mins}`,{signal:AbortSignal.timeout(8000)});
   const j=await r.json();const raw=Object.values(j.result||{}).find(Array.isArray);
-  const data=(raw||[]).map(k=>({t:k[0]*1000,o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[6]}));
-  if(data.length>=60){const out={candles:data,source:`Kraken pública (${pair})`};cache.set(key,{at:Date.now(),data:out});return out}
+  const data=cleanCandles((raw||[]).map(k=>({t:k[0]*1000,o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[6]})));
+  if(data.length>=60){if(!opts.allowStale)assertCandles(data,tf);const out={candles:data,source:`Kraken pública (${pair})`};cache.set(key,{at:Date.now(),data:out});return out}
  }catch(e){lastErr=e}
  throw new Error('Fonte de mercado indisponível neste momento');
 }
@@ -138,7 +154,7 @@ async function vipSignal(asset,tf){
 // Velas reais (mesma fonte pública) para a foto do gráfico de cada
 // operação VIP, na abertura e depois do fecho (TP3/SL).
 async function vipCandles(asset,tf){
- const{candles:cs,source}=await candles(asset,tf);
+ const{candles:cs,source}=await candles(asset,tf,{allowStale:true});
  return{candles:cs.slice(-80),source};
 }
 // Preço real atual (fecho da vela 30m atual, mesmas fontes públicas) para os
@@ -148,9 +164,10 @@ async function vipPrice(asset){
  const{candles:cs,source}=await candles(asset,'30m');
  const price=cs.at(-1)?.c;
  if(!Number.isFinite(price)||price<=0)throw new Error('Preço indisponível neste momento');
+ assertCandles(cs,'30m'); // preço stale não dispara TP/SL
  return{price,source};
 }
-const telegramVip=createTelegramVip({q,env:process.env,getSignal:vipSignal,getPrice:vipPrice,getCandles:vipCandles});
+const telegramVip=createTelegramVip({q,env:process.env,getSignal:vipSignal,getPrice:vipPrice,getCandles:vipCandles,getBlackout:(at)=>newsService.getBlackout(at)});
 const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.jpg':'image/jpeg','.png':'image/png','.json':'application/json','.webmanifest':'application/manifest+json'};
 export const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://x'),p=url.pathname;
@@ -180,7 +197,8 @@ export const server=http.createServer(async(req,res)=>{
    const vipInviteLink=u&&(u.role==='VIP'||u.role==='ADMIN')?await telegramVip.getInviteForUser(u.id):null;
    return json(res,200,{user:pub(u),usedToday:u?await usedToday(u):0,limit:u?limit(u):2,
     vipInviteLink,vipChannelConfigured:telegramVip.enabled})}
-  if(p==='/api/market'){return json(res,200,{signals:await signals(),at:new Date().toISOString()})}
+  if(p==='/api/market'){return json(res,200,{version:BOT_VERSION,signals:await signals(),at:new Date().toISOString()})}
+  if(p==='/api/news'){const[news,calendar]=await Promise.all([newsService.getNews(),newsService.getCalendar()]);return json(res,200,{version:BOT_VERSION,news,calendar,at:new Date().toISOString()})}
   if(p==='/api/unlock'&&req.method==='POST'){const u=await user(req);if(!u)return json(res,401,{error:'Faz login primeiro.'});
    const{signalId}=await body(req);
    const already=(await q('SELECT 1 AS x FROM unlocks WHERE user_id=? AND signal_id=?',[u.id,signalId]))[0];
@@ -193,7 +211,7 @@ export const server=http.createServer(async(req,res)=>{
    await q('INSERT INTO vip_requests(user_id,created) VALUES(?,?)',[u.id,new Date().toISOString()]);
    return json(res,201,{ok:true,message:'Pedido registado. Envia 160 € para Revolut @leomonde e fala com @leotenx no Telegram. O VIP só ativa após confirmação manual.'})}
   if(p.startsWith('/api/admin/')){const u=await user(req);if(!u||u.role!=='ADMIN')return json(res,403,{error:'Só administrador.'});
-   if(p==='/api/admin/users')return json(res,200,{vipChannelConfigured:telegramVip.enabled,
+   if(p==='/api/admin/users')return json(res,200,{version:BOT_VERSION,vipChannelConfigured:telegramVip.enabled,vipStats:await telegramVip.getStats(),
      users:await q('SELECT u.id,u.name,u.email,u.role,u.status,u.created,i.invite_link FROM users u LEFT JOIN vip_invites i ON i.user_id=u.id ORDER BY u.id DESC')
       .catch(()=>q('SELECT id,name,email,role,status,created FROM users ORDER BY id DESC')),
      requests:await q("SELECT r.id,r.user_id,r.status,r.created,u.name,u.email FROM vip_requests r JOIN users u ON u.id=r.user_id ORDER BY r.id DESC")});
@@ -238,7 +256,7 @@ export const server=http.createServer(async(req,res)=>{
 });
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  initDb().catch(e=>console.error('Erro a preparar a base de dados:',e.message));
- server.listen(PORT,()=>console.log(`BLACK DIAMOND em http://localhost:${PORT}`));
+ server.listen(PORT,()=>console.log(`BLACK DIAMOND 5.0 em http://localhost:${PORT}`));
  // Bot copiador Telegram: corre neste mesmo serviço (sem worker separado),
  // usando a mesma camada q/BD. Só arranca com TELEGRAM_BOT_TOKEN definido
  // (colado no Render Environment, nunca no código/GitHub/chat). Sem token,

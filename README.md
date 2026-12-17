@@ -1,4 +1,4 @@
-# 💎 BLACK DIAMOND — NOT EVERYONE GETS ACCESS
+# 💎 BLACK DIAMOND 5.0 — NOT EVERYONE GETS ACCESS
 
 Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), até 15 sinais/dia no total, só nos momentos certos (BTC 24h; ouro 08:00–22:00 em dias úteis; timeframes 30m, 1h e 4h (sem 15m)).
 Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
@@ -157,3 +157,51 @@ BLACK DIAMOND provides market analysis and educational trading information. Trad
 
 ## Versão FLAT (upload pelo telemóvel)
 Todos os ficheiros ficam na raiz do repositório, sem pastas public/, src/ ou test/. Start: `node server.js`. No GitHub, seleciona todos os ficheiros desta pasta e faz Commit changes; no Render, New Web Service, plano Free, start `node server.js`.
+
+## BLACK DIAMOND 5.0 — checklist profissional (17 dez 2026)
+
+Motor de análise por **confluência ponderada/checklist**, não empilhar
+indicadores redundantes nem exigir todos de acordo (isso mata sinais e
+cria overfitting). Categorias: tendência, momentum, volatilidade,
+volume, níveis e estrutura.
+
+- **Tendência:** EMA 9/21/50, ADX/+DI/-DI (Wilder), Supertrend.
+- **Momentum:** RSI (compra 40–70, venda 30–60), MACD, Stochastic, CCI,
+  divergência RSI, padrões engulfing/pin bar/doji.
+- **Volatilidade:** ATR (SL 1,6×ATR, TP 1:1/1:2/1:3), Bollinger,
+  Keltner, squeeze, percentil de volatilidade, regime
+  tendência forte/tendência/transição/lateral.
+- **Volume (só se a fonte o der de forma fiável):** volume relativo,
+  OBV, MFI, VWAP da sessão UTC. Sem volume fiável fica neutro.
+- **Níveis/estrutura:** suporte/resistência de swings, pivots clássicos
+  do dia anterior, Donchian 20, Fibonacci (zona dourada 38,2–61,8%),
+  HH/HL/LH/LL, BOS, CHoCH, liquidity sweep, FVG, order block.
+  Não comprar colado à resistência nem vender colado ao suporte
+  (< 0,35× ATR retém o sinal VIP).
+- **Fora por redundância:** Ichimoku (sobrepõe EMA/estrutura, com
+  atraso) e RSI estocástico (sobrepõe RSI + Stochastic).
+- **Gestão da operação:** parcial sugerida no TP1 + stop no breakeven;
+  parcial no TP2 + stop protegido no TP1; resto até TP3. Fechos BE e
+  stop protegido são registados como tal, não como SL completo.
+  O robô sugere a gestão no sinal — não executa ordens numa corretora.
+- **Risco:** máximo 6 operações abertas (2 por ativo, 3 na mesma
+  direção), sem oposta no mesmo ativo em <4h nem duplicada em <2h;
+  2 SL recentes sobem a fasquia (confiança ≥75), 3 SL seguidos pausam
+  4h, −3R no dia pausa o resto do dia. Uma perda não bloqueia o dia.
+- **Qualidade de dados:** velas ordenadas/sem duplicados, OHLC
+  coerente, dados desatualizados ou fonte em baixo = não abre sinal
+  nem dispara TP/SL com preço inventado.
+- **Journal:** resultado em R ponderado por parciais, MFE/MAE e
+  estatísticas no Admin (e linha honesta no VIP só com ≥10 fechadas).
+- **Notícias:** aba no site com RSS real gratuito sem chave —
+  CoinDesk, Cointelegraph, FXStreet e Federal Reserve — atualizada a
+  cada 5 minutos, com fonte, hora e link. Calendário económico
+  gratuito Forex Factory/Fair Economy (não oficial, cache de 6h):
+  eventos USD de alto impacto a ±30 min retêm novos sinais VIP
+  (blackout). Se o calendário falhar, não há blackout inventado.
+- **Limites honestos:** Render grátis adormece (~15 min sem visitas) e
+  pode atrasar horários; notícias RSS não são feed institucional em
+  tempo real; sem order flow, spread real da corretora, execução
+  broker/slippage nem backtest longo validado. Mais indicadores não
+  garantem acertos nem lucro. Esperado: cerca de 4–9 sinais/dia em dia
+  normal (até 15 em dia bom), sem garantia.
