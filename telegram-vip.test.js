@@ -601,6 +601,30 @@ test('foto do fecho SL: fonte de velas falha, tenta no ciclo seguinte sem duplic
   assert.equal(photos(bot).length, 2);
 });
 
+test('operação antiga ainda ativa (chart_sent=1 herdado) recebe foto do fecho', async () => {
+  // Operações abertas antes de as fotos existirem ficaram com chart_sent=1
+  // (DEFAULT da coluna nova) e fechavam sem foto. Ao arrancar, uma operação
+  // ainda ativa tem de voltar a chart_sent=0.
+  const q = memoryQ();
+  const bot = mockBotApi();
+  const priceRef = { price: 2650.5 };
+  const opts = {
+    q, token: 'token-de-teste', channelId: CHANNEL_ID,
+    fetchImpl: bot.fetchImpl, logger: quiet, sleep: async () => {},
+    getSignal: async () => ({ ...fakeSignal(), candles: chartCandles() }),
+    getPrice: async () => ({ price: priceRef.price, source: 'mock' }),
+    getCandles: async () => ({ candles: chartCandles(), source: 'mock' }),
+  };
+  const vip1 = createTelegramVip(opts);
+  await vip1.publishDue(WED);
+  await q('UPDATE telegram_vip_trades SET chart_sent=1'); // estado antigo
+  const vip2 = createTelegramVip(opts); // reinício com a correção
+  priceRef.price = 2690; // TP3
+  assert.equal((await vip2.monitorTrades(WED)).alerts, 5); // TP1+TP2+TP3+espera+foto
+  assert.equal(photos(bot).length, 2); // abertura + fecho
+  assert.match(photos(bot)[1].payload.caption, /Gráfico real do fecho/);
+});
+
 test('TELEGRAM_VIP_CHART desligado: sem fotos, avisos iguais', async () => {
   const priceRef = { price: 2650.5 };
   const { vip, bot } = makeVipWithPrice(priceRef, {

@@ -379,10 +379,17 @@ export function createTelegramVip(options = {}) {
           tp3_hit INTEGER DEFAULT 0, sl_hit INTEGER DEFAULT 0,
           close_notified INTEGER DEFAULT 0, chart_sent INTEGER DEFAULT 0,
           created_at TEXT, updated_at TEXT, closed_at TEXT)`);
-        // BD antiga (sem chart_sent): operações já existentes ficam com 1
+        // BD antiga (sem chart_sent): operações já FECHADAS ficam com 1
         // para não receberem fotos atrasadas em massa; as novas são
         // inseridas explicitamente com chart_sent=0 (foto do fecho por sair).
         await q('ALTER TABLE telegram_vip_trades ADD COLUMN chart_sent INTEGER DEFAULT 1')
+          .catch(() => {});
+        // Mas uma operação ainda ATIVA (aberta antes de as fotos existirem)
+        // ainda não fechou, logo a foto do fecho ainda não saiu: repõe 0
+        // para ela sair quando fechar. Sem isto, essas operações fechavam
+        // sem foto (chart_sent=1 herdado do DEFAULT).
+        await q(`UPDATE telegram_vip_trades SET chart_sent=0
+                  WHERE status='ACTIVE' AND COALESCE(close_notified,0)=0`)
           .catch(() => {});
       })().catch((e) => { tablesReady = null; throw e; });
     }
