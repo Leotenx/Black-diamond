@@ -11,8 +11,9 @@ O que fica a funcionar:
   certos, sem abrir muitas**: filtro profissional equilibrado — confiança
   ≥ 65 coerente com o score, tendência EMA alinhada, confluência 3/4
   (MACD/estrutura/momentum/localização), RSI sem perseguir extremo
-  (compra 40–70, venda 30–60), preço não esticado da EMA21, estrutura e
-  timeframe maior não contra, confirmação em vela fechada. Horário sem
+  (compra 40–70, venda 30–60), preço não esticado da EMA21, estrutura
+  não contra, timeframe maior graduado (forte contra trava; fraco contra só com
+  confiança ≥75), confirmação em vela fechada. Horário sem
   momento certo fica sem sinal — num dia normal espera-se algo como 4–9,
   dia bom pode aproximar-se dos 15, depende do mercado.
 - **Sem operações de 15m:** a rotação de timeframes passa a ser só
@@ -133,8 +134,10 @@ Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
   ≥ 65 coerente com o score, tendência EMA alinhada, confluência 3/4,
   RSI compra 40–70 / venda 30–60 (não persegue entrada tardia — um BUY
   com RSI 72 fica à espera de pullback e pode sair ainda na mesma
-  janela), preço não esticado da EMA21, estrutura/timeframe maior não
-  contra, confirmação em vela fechada, sem oposta no mesmo ativo em
+  janela), preço não esticado da EMA21, estrutura não contra e
+  timeframe maior graduado (forte contra trava; fraco contra só com
+  confiança ≥75; volume do ouro/PAXG sem veto),
+  confirmação em vela fechada, sem oposta no mesmo ativo em
   <4h nem duplicada em <2h no mesmo sítio. Retém os fracos e os tardios
   sem ficar horas sem sair como no filtro forte completo,
   mas a quantidade depende do mercado: dia bom pode aproximar-se dos 15,
@@ -172,7 +175,10 @@ volume, níveis e estrutura.
   Keltner, squeeze, percentil de volatilidade, regime
   tendência forte/tendência/transição/lateral.
 - **Volume (só se a fonte o der de forma fiável):** volume relativo,
-  OBV, MFI, VWAP da sessão UTC. Sem volume fiável fica neutro.
+  OBV, MFI, VWAP da sessão UTC. Sem volume fiável fica neutro. O volume
+  do ouro (proxy PAXG) nunca veta um sinal VIP — só bónus/malus no
+  score/checklist; o BTC com volume fiável mantém a trava de volume
+  demasiado baixo (<0,3× a mediana) e de MFI extremo.
 - **Níveis/estrutura:** suporte/resistência de swings, pivots clássicos
   do dia anterior, Donchian 20, Fibonacci (zona dourada 38,2–61,8%),
   HH/HL/LH/LL, BOS, CHoCH, liquidity sweep, FVG, order block.

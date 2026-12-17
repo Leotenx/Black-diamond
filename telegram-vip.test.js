@@ -12,6 +12,7 @@ import {
   SLOT_WINDOW_MINUTES, assessVipMoment, assessActiveExposure,
   assessGlobalExposure, assessRiskCooldown, tradeStats,
   VIP_MIN_CONFIDENCE, VIP_DAILY_LIMIT, VIP_RSI_BUY_MAX, VIP_RSI_SELL_MIN,
+  VIP_HTF_STRONG_SCORE, VIP_HTF_WEAK_MIN_CONFIDENCE,
 } from './telegram-vip.js';
 
 const CHANNEL_ID = '-1001234567890';
@@ -832,8 +833,12 @@ test('5.0: travas de nível colado, lateral, volume e checklist', () => {
     /resistência colada/);
   assert.match(assessVipMoment(withInd({ regime: 'lateral', adx: 10 })).reasons.join(' '),
     /lateral/);
-  assert.match(assessVipMoment(withInd({
-    volumeReliable: true, volumeRatio: 0.1 })).reasons.join(' '), /volume/);
+  // Volume do ouro (proxy PAXG) não veta; BTC com volume fiável mantém a trava.
+  assert.equal(assessVipMoment(withInd({
+    volumeReliable: true, volumeRatio: 0.1 })).ok, true);
+  assert.match(assessVipMoment({ ...withInd({
+    volumeReliable: true, volumeRatio: 0.1 }), asset: 'BTCUSD' })
+    .reasons.join(' '), /volume/);
   assert.match(assessVipMoment({ ...withInd({}),
     checklistSummary: { favorable: 2, against: 1, neutral: 3 } }).reasons.join(' '),
     /checklist/);
@@ -901,4 +906,94 @@ test('5.0: blackout de notícia USD retém sem reclamar o horário', async () =>
   const r = await vip.publishDue(WED);
   assert.equal(r.skipped, 'news-blackout');
   assert.equal(sends(bot).length, 0);
+});
+
+test('calibração 17/12: timeframe maior graduado, volume do ouro sem veto, estrutura só estruturada', () => {
+  assert.equal(VIP_HTF_STRONG_SCORE, 40);
+  assert.equal(VIP_HTF_WEAK_MIN_CONFIDENCE, 75);
+  const base = fakeSignal('SIG-CAL');
+  const htf = (score, trend = 'bearish') =>
+    ({ timeframe: '4h', trend, direction: trend === 'bearish' ? 'SELL' : 'BUY', score });
+
+  // 07:00 BTC BUY: 4h contra forte (score -64) continua retido.
+  const h0700 = { ...base, asset: 'BTCUSD', higherTimeframe: htf(-64) };
+  assert.equal(assessVipMoment(h0700).ok, false);
+  assert.match(assessVipMoment(h0700).reasons.join(';'),
+    /timeframe maior \(4h\) contra forte \(score -64\)/);
+
+  // 08:00 XAU BUY conf. 88: 4h contra fraco (-16) + volume PAXG 0.03× passa.
+  const h0800 = { ...base, confidenceScore: 88, score: 75,
+    indicators: { ...base.indicators, volumeReliable: true, volumeRatio: 0.03 },
+    higherTimeframe: htf(-16) };
+  assert.deepEqual(assessVipMoment(h0800), { ok: true, reasons: [] });
+  // Mensagem honesta: mostra o 4h contra fraco e a fasquia de confiança.
+  const msg = formatVipSignal(h0800, { time: '08:00', signalNumber: 3 });
+  assert.match(msg, /Timeframe maior \(4h\): tendência de baixa \(score -16\)/);
+  assert.match(msg, /contra fraco; só passou com confiança ≥75/);
+
+  // 09:30 BTC BUY conf. 80: 4h contra fraco (-26) passa nesta trava.
+  const h0930 = { ...base, asset: 'BTCUSD', higherTimeframe: htf(-26) };
+  assert.equal(assessVipMoment(h0930).ok, true);
+
+  // Confiança fraca (<75) com 4h contra fraco fica retida.
+  const weakConf = { ...base, confidenceScore: 70, score: 40,
+    higherTimeframe: htf(-16) };
+  assert.equal(assessVipMoment(weakConf).ok, false);
+  assert.match(assessVipMoment(weakConf).reasons.join(';'),
+    /contra fraco \(score -16\) exige confiança ≥75 \(atual 70\)/);
+
+  // Fronteiras: -39 com conf. 75 passa; -40 trava mesmo com conf. 90.
+  assert.equal(assessVipMoment({ ...base, confidenceScore: 75, score: 50,
+    higherTimeframe: htf(-39) }).ok, true);
+  assert.equal(assessVipMoment({ ...base, confidenceScore: 90, score: 80,
+    higherTimeframe: htf(-40) }).ok, false);
+  // Sem score a força é desconhecida: retém por precaução, sem inventar.
+  assert.match(assessVipMoment({ ...base,
+    higherTimeframe: { timeframe: '4h', trend: 'bearish' } })
+    .reasons.join(';'), /força desconhecida/);
+
+  // Espelho SELL: 4h bullish fraco passa com conf. forte, forte trava.
+  const sell = { ...base, direction: 'SELL', score: -60,
+    indicators: { ema9: 2652, ema21: 2656, ema50: 2662, rsi: 42,
+                  macdHist: -1.2, atr: 6.5, ema21DistanceAtr: -0.85,
+                  candleBodyAtr: -0.3, structure: 'Bearish LH/LL' },
+    reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'Preço abaixo da EMA 50',
+              'MACD abaixo da linha de sinal'] };
+  assert.equal(assessVipMoment({ ...sell,
+    higherTimeframe: htf(20, 'bullish') }).ok, true);
+  assert.equal(assessVipMoment({ ...sell,
+    higherTimeframe: htf(55, 'bullish') }).ok, false);
+
+  // Regressão do bug das 11:00: BOS bullish + Order Block bearish nas
+  // razões NÃO é estrutura contra (só campos estruturados contam).
+  const bosOb = { ...base,
+    indicators: { ...base.indicators,
+      structure: 'Mista / transição (possível CHOCH a vigiar)',
+      bos: 'bullish', orderBlock: 'bearish', fvg: 'bullish' },
+    reasons: [...base.reasons, 'Break of Structure (BOS) bullish',
+              'Order Block bearish recente'] };
+  assert.deepEqual(assessVipMoment(bosOb), { ok: true, reasons: [] });
+  const bosObSell = { ...sell,
+    indicators: { ...sell.indicators,
+      structure: 'Mista / transição (possível CHOCH a vigiar)',
+      bos: 'bearish', orderBlock: 'bullish', fvg: 'bearish' },
+    higherTimeframe: htf(-50),
+    reasons: [...sell.reasons, 'Break of Structure (BOS) bearish',
+              'Order Block bullish recente'] };
+  assert.equal(assessVipMoment(bosObSell).ok, true);
+  // Estrutura contra real (campo estruturado) continua a travar, mesmo
+  // que o texto das razões diga o contrário.
+  const realAgainst = { ...base,
+    indicators: { ...base.indicators, structure: 'Bearish LH/LL', bos: null },
+    reasons: [...base.reasons, 'Break of Structure (BOS) bullish'] };
+  assert.match(assessVipMoment(realAgainst).reasons.join(';'),
+    /estrutura contra/);
+
+  // MFI do ouro deriva do volume proxy: não veta. BTC mantém a trava.
+  assert.equal(assessVipMoment({ ...base,
+    indicators: { ...base.indicators, volumeReliable: true,
+                  volumeRatio: 0.03, mfi: 90 } }).ok, true);
+  assert.match(assessVipMoment({ ...base, asset: 'BTCUSD',
+    indicators: { ...base.indicators, volumeReliable: true,
+                  volumeRatio: 1.1, mfi: 90 } }).reasons.join(';'), /MFI/);
 });

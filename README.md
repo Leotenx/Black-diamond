@@ -101,7 +101,9 @@ privado) no Render, o `telegram-vip.js`:
   equilibrado: confiança ≥ 65 coerente com o score, tendência EMA
   alinhada, confluência 3/4 de MACD/estrutura/momentum/localização,
   RSI sem perseguir extremo — BUY 40–70, SELL 30–60 —, preço não
-  esticado da EMA21, estrutura e timeframe maior não contra e
+  esticado da EMA21, estrutura não contra, timeframe maior graduado
+  (forte contra |score| ≥40 trava; fraco contra só com confiança ≥75;
+  volume do ouro/PAXG não veta, fica só no score/checklist) e
   confirmação em vela fechada; não abre oposta no mesmo ativo em <4h
   nem duplica a mesma direção em <2h no mesmo sítio). A rotação de timeframes é só **30m, 1h e 4h** (sem 15m;
   dia: 6× 30m, 5× 1h, 4× 4h; noite BTC: 5× 30m, 3× 1h, 1× 4h) sem
@@ -172,7 +174,10 @@ volume, níveis e estrutura.
   Keltner, squeeze, percentil de volatilidade, regime
   tendência forte/tendência/transição/lateral.
 - **Volume (só se a fonte o der de forma fiável):** volume relativo,
-  OBV, MFI, VWAP da sessão UTC. Sem volume fiável fica neutro.
+  OBV, MFI, VWAP da sessão UTC. Sem volume fiável fica neutro. O volume
+  do ouro (proxy PAXG) nunca veta um sinal VIP — só bónus/malus no
+  score/checklist; o BTC com volume fiável mantém a trava de volume
+  demasiado baixo (<0,3× a mediana) e de MFI extremo.
 - **Níveis/estrutura:** suporte/resistência de swings, pivots clássicos
   do dia anterior, Donchian 20, Fibonacci (zona dourada 38,2–61,8%),
   HH/HL/LH/LL, BOS, CHoCH, liquidity sweep, FVG, order block.

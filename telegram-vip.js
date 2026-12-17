@@ -17,7 +17,8 @@
 //    ver assessVipMoment): confiança >= 65 coerente com o score, tendência
 //    EMA alinhada, confluência (3 de MACD/estrutura/momentum/localização),
 //    RSI sem perseguir extremo (BUY 40–70, SELL 30–60), preço não
-//    esticado da EMA21, estrutura e timeframe maior não contra, vela de
+//    esticado da EMA21, estrutura não contra, timeframe maior graduado
+//    (forte contra trava; fraco contra só com confiança ≥75), vela de
 //    confirmação fechada sem impulso gasto. Os fracos óbvios ficam retidos
 //    sem reclamar o horário (tenta outra vez dentro da janela de 55 min;
 //    se nunca ficar certo, esse horário fica sem sinal). É o meio-termo:
@@ -164,14 +165,20 @@ export function vipSlotFor(date, timeZone = 'Europe/Lisbon') {
 //   - preço não esticado: distância à EMA21 <= 2.5× ATR na direção;
 //   - vela de confirmação fechada não forte contra nem impulso já gasto
 //     (corpo >= 1.8× ATR com RSI já esticado);
-//   - timeframe maior (4h p/ 30m/1h, diário p/ 4h), quando há dados
-//     reais, não está em tendência contra; neutro não trava.
+//   - timeframe maior graduado (4h p/ 30m/1h, diário p/ 4h), quando há
+//     dados reais: contra forte (|score| >= 40) trava sempre; contra
+//     fraco só passa com confiança >= 75 (calibração 17/12/2026 — o veto
+//     absoluto reteve a manhã toda numa recuperação contra um 4h apenas
+//     fracamente bearish); neutro/indisponível não trava, e força
+//     desconhecida (sem score) retém por precaução, sem inventar.
 // Indicadores numéricos vêm de signal.indicators (indicators.js); se
 // faltarem (upload parcial), deduz das razões técnicas do próprio sinal.
 // Devolve {ok, reasons[]} — reasons explica cada retenção para o log.
 export const VIP_RSI_BUY_MIN = 40, VIP_RSI_BUY_MAX = 70;
 export const VIP_RSI_SELL_MIN = 30, VIP_RSI_SELL_MAX = 60;
 export const VIP_MAX_EMA21_EXTENSION_ATR = 2.5;
+export const VIP_HTF_STRONG_SCORE = 40;
+export const VIP_HTF_WEAK_MIN_CONFIDENCE = 75;
 export function assessVipMoment(signal) {
   const reasons = [];
   const buy = signal?.direction === 'BUY';
@@ -217,13 +224,14 @@ export function assessVipMoment(signal) {
   else if (macdVal !== null && macdSig !== null) macd = buy ? macdVal > macdSig : macdVal < macdSig;
   else macd = buy ? /MACD acima/.test(text) : /MACD abaixo/.test(text);
 
-  const structureText = `${ind.structure || ''} | ${text}`;
-  const structure = buy
-    ? /Bullish HH\/HL|Estrutura bullish|BOS.*bullish/i.test(structureText) || ind.bos === 'bullish'
-    : /Bearish LH\/LL|Estrutura bearish|BOS.*bearish/i.test(structureText) || ind.bos === 'bearish';
-  const structureAgainst = buy
-    ? /Bearish LH\/LL|Estrutura bearish|BOS.*bearish/i.test(structureText) || ind.bos === 'bearish'
-    : /Bullish HH\/HL|Estrutura bullish|BOS.*bullish/i.test(structureText) || ind.bos === 'bullish';
+  // Estrutura só dos campos estruturados do motor (ind.structure/ind.bos).
+  // Nunca regex sobre o texto livre das razões: "BOS bullish | Order Block
+  // bearish" fazia /BOS.*bearish/ disparar "estrutura contra" num sinal
+  // com BOS a favor (bug 17/12/2026, slot das 11:00).
+  const structureBullish = ind.structure === 'Bullish HH/HL' || ind.bos === 'bullish';
+  const structureBearish = ind.structure === 'Bearish LH/LL' || ind.bos === 'bearish';
+  const structure = buy ? structureBullish : structureBearish;
+  const structureAgainst = buy ? structureBearish : structureBullish;
   if (structureAgainst) reasons.push('estrutura contra a direção');
   if (!macd && !structure) reasons.push('MACD e estrutura contra/mistos');
   // FVG e order block os dois contra também é contradição a travar.
@@ -284,12 +292,24 @@ export function assessVipMoment(signal) {
     }
   }
 
-  // Timeframe maior contra trava; neutro ou indisponível não trava
-  // (nunca inventar tendência maior sem dados reais).
+  // Timeframe maior graduado: contra forte (|score| >= 40) trava sempre;
+  // contra fraco só passa com confiança >= 75. Neutro ou indisponível não
+  // trava (nunca inventar tendência maior sem dados reais); sem score a
+  // força é desconhecida e retém por precaução.
   const htf = signal.higherTimeframe;
   if (htf && !htf.unavailable && htf.trend) {
     if ((buy && htf.trend === 'bearish') || (sell && htf.trend === 'bullish')) {
-      reasons.push(`timeframe maior (${htf.timeframe || 'superior'}) contra a direção`);
+      const htfScore = num(htf.score);
+      const htfName = htf.timeframe || 'superior';
+      if (htfScore === null) {
+        reasons.push(`timeframe maior (${htfName}) contra a direção (força desconhecida — retido por precaução)`);
+      } else if (Math.abs(htfScore) >= VIP_HTF_STRONG_SCORE) {
+        reasons.push(`timeframe maior (${htfName}) contra forte (score ${htfScore}) — retido`);
+      } else if (conf === null || conf < VIP_HTF_WEAK_MIN_CONFIDENCE) {
+        reasons.push(`timeframe maior (${htfName}) contra fraco (score ${htfScore}) exige confiança ≥${VIP_HTF_WEAK_MIN_CONFIDENCE} (atual ${conf ?? '—'})`);
+      }
+      // Contra fraco com confiança forte passa nesta trava; a mensagem
+      // VIP mostra o timeframe maior contra fraco honestamente.
     }
   }
 
@@ -310,11 +330,18 @@ export function assessVipMoment(signal) {
       ? `resistência colada (${room}× ATR) — pouco espaço para TP1`
       : `suporte colado (${room}× ATR) — pouco espaço para TP1`);
   }
-  if (ind.volumeReliable && num(ind.volumeRatio) !== null && num(ind.volumeRatio) < 0.3) {
+  // Volume do ouro é proxy PAXG fino na Kraken (ruído: ratio 0.03× travou
+  // um BUY conf. 88 às 08:00 de 17/12/2026) — não veta; fica só como
+  // bónus/malus no score/checklist do motor. O mesmo para o MFI do ouro,
+  // que deriva desse volume. BTC com volume fiável mantém as travas.
+  const goldVolumeProxy = signal.asset === 'XAUUSD';
+  if (!goldVolumeProxy && ind.volumeReliable &&
+      num(ind.volumeRatio) !== null && num(ind.volumeRatio) < 0.3) {
     reasons.push(`volume demasiado baixo (${ind.volumeRatio}× a mediana)`);
   }
   const mfiVal = num(ind.mfi);
-  if (mfiVal !== null && ((buy && mfiVal > 85) || (sell && mfiVal < 15))) {
+  if (!goldVolumeProxy && mfiVal !== null &&
+      ((buy && mfiVal > 85) || (sell && mfiVal < 15))) {
     reasons.push(`MFI ${mfiVal} em extremo — entrada tardia`);
   }
   const stochK = num(ind.stochasticK);
@@ -467,9 +494,19 @@ export function formatVipSignal(signal, slot) {
       ' (passado não garante futuro)'
     : '';
   const htf = signal.higherTimeframe;
+  const htfScore = Number.isFinite(Number(htf?.score)) && htf?.score !== null &&
+    htf?.score !== undefined && htf?.score !== '' ? Number(htf.score) : null;
+  const htfWeakAgainst = htf && !htf.unavailable && htfScore !== null &&
+    Math.abs(htfScore) < VIP_HTF_STRONG_SCORE &&
+    ((signal.direction === 'BUY' && htf.trend === 'bearish') ||
+     (signal.direction === 'SELL' && htf.trend === 'bullish'));
   const htfLine = htf && !htf.unavailable && htf.trend
     ? `🧭 Timeframe maior (${esc(htf.timeframe)}): tendência ` +
-      `${htf.trend === 'bullish' ? 'de alta' : htf.trend === 'bearish' ? 'de baixa' : 'neutra (não contra)'}`
+      `${htf.trend === 'bullish' ? 'de alta' : htf.trend === 'bearish' ? 'de baixa' : 'neutra (não contra)'}` +
+      (htfScore !== null ? ` (score ${htfScore})` : '') +
+      (htfWeakAgainst
+        ? ` — contra fraco; só passou com confiança ≥${VIP_HTF_WEAK_MIN_CONFIDENCE}`
+        : '')
     : '';
   return [
     `💎 <b>BLACK DIAMOND 5.0 VIP</b> · ${esc(slot?.time || '')} · sinal ${slot?.signalNumber ?? Math.min((slot?.index ?? 0) + 1, VIP_DAILY_LIMIT)}/${VIP_DAILY_LIMIT}`,

@@ -128,8 +128,8 @@ async function signals(){
 // VIP/dia no total automáticos (de hora a hora 24h Europe/Lisbon: BTC
 // 24h, ouro 08:00–22:00 dias úteis), só nos
 // momentos certos (filtro profissional equilibrado em telegram-vip.js:
-// sem perseguir RSI extremo, sem preço esticado, timeframe maior não
-// contra). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
+// sem perseguir RSI extremo, sem preço esticado, timeframe maior
+// graduado: forte contra trava, fraco contra só com confiança ≥75). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
 // no Render; sem eles fica desligado sem partir o site. O público continua
 // só com FREE (copiador). getSignal usa o mesmo motor/fontes reais do site:
 // se a fonte falhar, lança e nada é publicado (nunca sinal inventado).
