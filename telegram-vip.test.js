@@ -1351,3 +1351,48 @@ test('green flags 3/3 e mensagem mostra padrão/gatilho/SL estrutura/scale out',
   assert.match(msg, /scale out\/trailing/);
   assert.match(msg, /Zona de demanda/);
 });
+
+test('padrão gráfico confirmado contra retém; a favor mostra na mensagem', () => {
+  const against = { ...fakeSignal('SIG-CHART-AGAINST'), indicators: {
+    ...fakeSignal().indicators, chartPattern: 'head-and-shoulders',
+    chartPatternLabel: 'cabeça e ombros', chartPatternDirection: 'bearish',
+    chartPatternConfirmed: true, chartPatternNeckline: 2640,
+    chartPatternMeasuredTarget: 2620 } };
+  const held = assessVipMoment(against);
+  assert.equal(held.ok, false);
+  assert.match(held.reasons.join(';'), /padrão gráfico confirmado contra/);
+  const favor = { ...fakeSignal('SIG-CHART-FAVOR'), indicators: {
+    ...fakeSignal().indicators, chartPattern: 'double-bottom',
+    chartPatternLabel: 'fundo duplo', chartPatternDirection: 'bullish',
+    chartPatternConfirmed: true, chartPatternRetest: true,
+    chartPatternNeckline: 2640, chartPatternMeasuredTarget: 2680,
+    entryTrigger: 'quebra + reteste da neckline (fundo duplo)',
+    stopLossBasis: 'estrutura' } };
+  assert.equal(assessVipMoment(favor).ok, true);
+  const msg = formatVipSignal(favor, { time: '10:00', signalNumber: 1 });
+  assert.match(msg, /Padrão gráfico: <b>fundo duplo<\/b> confirmado \(quebra \+ reteste da neckline\)/);
+  assert.match(msg, /objetivo medido 2680 \(só referência de espaço/);
+  assert.match(msg, /além da estrutura/);
+});
+
+test('base confirmada e divergência RSI na mensagem; base contra retém', () => {
+  const sig = fakeSignal();
+  sig.indicators = { ...sig.indicators,
+    basePattern: 'flat-base', basePatternLabel: 'base flat (plana)',
+    basePatternDirection: 'bullish', basePatternConfirmed: true,
+    basePatternMeasuredTarget: 2670,
+    divergence: 'bullish', divergenceType: 'hidden',
+    divergenceLabel: 'divergência RSI escondida bullish',
+    divergenceContext: ['preço em mínimo mais alto, RSI em mínimo mais baixo (continuação de alta)'] };
+  const text = formatVipSignal(sig, { time: '08:00', signalNumber: 1 });
+  assert.match(text, /Base:.*base flat \(plana\).*confirmada/);
+  assert.match(text, /divergência RSI escondida bullish/);
+  const sell = { ...sig, direction: 'SELL', score: -60,
+    indicators: { ...sig.indicators, rsi: 42, macdHist: -1.2,
+                  ema21DistanceAtr: -0.85, structure: 'Bearish LH/LL' },
+    higherTimeframe: { timeframe: '4h', trend: 'bearish' },
+    checklist: { trend: 'bearish', momentum: 'bearish', volatility: 'bearish',
+                 volume: 'neutral', levels: 'bearish', structure: 'bearish' } };
+  assert.match(assessVipMoment(sell).reasons.join(';'),
+               /base confirmada contra a direção/);
+});

@@ -205,7 +205,17 @@ volume, níveis e estrutura.
   seguinte), martelo invertido, estrela cadente, enforcado, dark cloud
   cover/piercing line, marubozu só em rompimento estrutural, kicker
   alta/baixa e rising/falling windows só com gap real, hikkake,
-  J-hook/pullback breakout e three white/black strike. Spinning
+  J-hook/pullback breakout, three white/black strike, tasuki gap
+  alta/baixa só com gap real, separating lines, inside bar
+  breakout/fakey, tri-star (moderado, sem confirmação não veta),
+  mat hold só com gap real por preencher, three outside up/down e
+  desaceleração de 3 velas no topo/fundo. Divergência RSI regular
+  (reversão) e escondida (continuação), só com swings reais e
+  diferença de RSI >= 3 pontos. Bases de continuação saucer/flat/
+  square box/ascending/high tight flag/3 tight closes/short stroke
+  só confirmadas por rompimento do pivot no fecho após avanço real
+  (em formação = neutro); objetivo medido só como referência de
+  espaço, TP continua 1:1/1:2/1:3. Spinning
   top e doji libélula/lápide/pernas longas são só alerta contextual
   moderado, sem veto isolado nem fecho extra do filtro. Gatilho de entrada por confirmação de rompimento ou
   pullback + reteste do nível rompido quando existirem (sem os tornar
@@ -217,6 +227,18 @@ volume, níveis e estrutura.
   resistência com espaço, tendência do timeframe maior, vela forte/
   rejeição a favor) como checklist/confluência — exige pelo menos 3
   confirmações no total já existente, sem fechar demais. SL além da
+  Padrões GRÁFICOS só confirmados por quebra da neckline/linha no
+  fecho (nunca antecipados em formação; swings reais, tolerância ATR):
+  cabeça e ombros/invertido, topo/fundo duplo e triplo, três
+  montanhas/rios, bandeira e flâmula alta/baixa, cunha
+  ascendente/descendente, triângulo ascendente/descendente/simétrico,
+  retângulo, canal alta/baixa, alargamento e cup and handle/invertido.
+  Confirmado a favor pontua (+8) e conta como estrutura/green flag;
+  confirmado contra retém o VIP. Quebra + reteste da neckline é
+  gatilho próprio e o stop fica além da estrutura (neckline + buffer,
+  dentro de 1,6–2,4× ATR). Objetivo medido (altura/neckline/mastro)
+  vai na mensagem só como referência de espaço até aos TP — TP
+  continua 1:1/1:2/1:3 do risco real.
   estrutura (reteste/rompimento/zona/suporte-resistência + buffer
   0,1× ATR) só se ficar entre 1,6× e 2,4× ATR; TP 1:1/1:2/1:3 do
   risco real; gestão scale out/trailing sugerida nas mensagens.

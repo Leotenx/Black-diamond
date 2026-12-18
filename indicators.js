@@ -357,7 +357,9 @@ export function classifyBreakoutCandle({ candle, previousClose = null, atr: atrV
 // soldados/corvos, três métodos, bebé abandonado, top 5 gatilhos,
 // marubozu/martelo invertido, harami/three inside, pinça/tweezer,
 // spinning top, subtipos de doji, kicker, hikkake, J-hook/pullback
-// breakout, rising/falling windows e three strike).
+// breakout, rising/falling windows, three strike, tasuki gap,
+// separating lines, inside bar breakout/fakey, tri-star, mat hold,
+// three outside up/down e desaceleração de 3 velas no topo/fundo).
 // strength 'strong' só com contexto (movimento prévio contrário/a favor,
 // localização junto a suporte/resistência ou rompimento estrutural) E
 // confirmação no fecho da última vela fechada; sem isso é 'moderate'
@@ -454,6 +456,39 @@ export function detectCandlePattern(candles, context = {}) {
     }
   }
 
+  if (cs.length >= 5) {
+    const [c1, c2, c3, c4, c5] = cs.slice(-5);
+    // Mat hold (continuação): impulso forte, gap real na direção,
+    // três velas pequenas de pausa que NÃO preenchem o gap e fecho
+    // final forte além da pausa. Sem gap real é, no máximo, três
+    // métodos — não se inventa mat hold.
+    const matSmalls = [c2, c3, c4];
+    if (bull(c1) && bodyRatio(c1) >= 0.5 && bear(c2) &&
+        Math.min(c2.o, c2.c) > c1.c + 0.02 * scale &&
+        matSmalls.every((c) => body(c) <= 0.55 * body(c1) &&
+                               c.l > c1.c && c.c > c1.c) &&
+        c4.c < c2.c && bull(c5) && bodyRatio(c5) >= 0.5 &&
+        c5.c > Math.max(...matSmalls.map((c) => c.h)) &&
+        hasCtxBullContinuation) {
+      return make('bullish mat hold', 'bullish',
+                  structural === 'bullish' || priorUp,
+                  [...ctxBullContinuation,
+                   'gap real por preencher, pausa curta e fecho acima da pausa']);
+    }
+    if (bear(c1) && bodyRatio(c1) >= 0.5 && bull(c2) &&
+        Math.max(c2.o, c2.c) < c1.c - 0.02 * scale &&
+        matSmalls.every((c) => body(c) <= 0.55 * body(c1) &&
+                               c.h < c1.c && c.c < c1.c) &&
+        c4.c > c2.c && bear(c5) && bodyRatio(c5) >= 0.5 &&
+        c5.c < Math.min(...matSmalls.map((c) => c.l)) &&
+        hasCtxBearContinuation) {
+      return make('bearish mat hold', 'bearish',
+                  structural === 'bearish' || priorDown,
+                  [...ctxBearContinuation,
+                   'gap real por preencher, pausa curta e fecho abaixo da pausa']);
+    }
+  }
+
   if (cs.length >= 3) {
     const [c1, c2, c3] = cs.slice(-3);
     const mid1 = (c1.o + c1.c) / 2;
@@ -470,6 +505,81 @@ export function detectCandlePattern(candles, context = {}) {
         Math.max(c3.o, c3.c) < Math.min(c2.o, c2.c) && c3.c < mid1) {
       return make('bearish abandoned baby', 'bearish', hasCtxBear || c3.c < c1.o,
                   [...ctxBear, 'gap real dos dois lados do doji']);
+    }
+    // Tri-star: três dojis com o do meio em extremo/gap. É alerta de
+    // exaustão contextual, nunca forte isolado — falta a vela seguinte
+    // de confirmação, por isso fica moderado e não veta sozinho.
+    if ([c1, c2, c3].every((c) => bodyRatio(c) < 0.1 &&
+                                  range(c) >= 0.3 * scale) &&
+        (priorDown || nearSupport) &&
+        Math.min(c2.o, c2.c) <= Math.min(c1.o, c1.c, c3.o, c3.c) &&
+        c2.l <= Math.min(c1.l, c3.l)) {
+      return make('bullish tri-star', 'bullish', false,
+                  [...ctxBull, 'três dojis no fundo: exaustão vendedora, à espera de confirmação']);
+    }
+    if ([c1, c2, c3].every((c) => bodyRatio(c) < 0.1 &&
+                                  range(c) >= 0.3 * scale) &&
+        (priorUp || nearResistance) &&
+        Math.max(c2.o, c2.c) >= Math.max(c1.o, c1.c, c3.o, c3.c) &&
+        c2.h >= Math.max(c1.h, c3.h)) {
+      return make('bearish tri-star', 'bearish', false,
+                  [...ctxBear, 'três dojis no topo: exaustão compradora, à espera de confirmação']);
+    }
+    // Tasuki gap (continuação): gap REAL entre extremos, segunda vela
+    // na direção e terceira contra a abrir dentro do corpo da segunda
+    // e a fechar sem preencher o gap. Sem gap real não há tasuki.
+    if (bull(c1) && bodyRatio(c1) >= 0.45 && bull(c2) &&
+        c2.l > c1.h + 0.02 * scale && bear(c3) &&
+        c3.o < c2.c && c3.o > c2.o && c3.c < c2.o && c3.c > c1.h &&
+        hasCtxBullContinuation) {
+      return make('bullish upside tasuki gap', 'bullish',
+                  structural === 'bullish' || priorUp,
+                  [...ctxBullContinuation,
+                   'gap real para cima por preencher após a vela contrária']);
+    }
+    if (bear(c1) && bodyRatio(c1) >= 0.45 && bear(c2) &&
+        c2.h < c1.l - 0.02 * scale && bull(c3) &&
+        c3.o > c2.c && c3.o < c2.o && c3.c > c2.o && c3.c < c1.l &&
+        hasCtxBearContinuation) {
+      return make('bearish downside tasuki gap', 'bearish',
+                  structural === 'bearish' || priorDown,
+                  [...ctxBearContinuation,
+                   'gap real para baixo por preencher após a vela contrária']);
+    }
+    // Three outside up/down: engolfo confirmado pela terceira vela a
+    // fechar além do fecho do engolfo, com contexto de reversão.
+    if (bear(c1) && bull(c2) && c2.c >= c1.o && c2.o <= c1.c &&
+        body(c2) >= body(c1) && bull(c3) && c3.c > c2.c &&
+        bodyRatio(c3) >= 0.4 && hasCtxBull) {
+      return make('bullish three outside up', 'bullish', true,
+                  [...ctxBull, 'engolfo confirmado pela terceira vela compradora']);
+    }
+    if (bull(c1) && bear(c2) && c2.c <= c1.o && c2.o >= c1.c &&
+        body(c2) >= body(c1) && bear(c3) && c3.c < c2.c &&
+        bodyRatio(c3) >= 0.4 && hasCtxBear) {
+      return make('bearish three outside down', 'bearish', true,
+                  [...ctxBear, 'engolfo confirmado pela terceira vela vendedora']);
+    }
+    // Desaceleração de 3 velas no topo/fundo: corpos e progresso do
+    // fecho a encolher vela após vela junto ao extremo. Forte só se a
+    // última já fecha contra a tendência; senão é alerta moderado.
+    if ((priorUp || nearResistance) && bull(c1) && bull(c2) &&
+        body(c1) > body(c2) && body(c3) <= 0.55 * body(c1) &&
+        c2.c > c1.c && c3.h >= c2.h &&
+        (c3.c - c2.c) < (c2.c - c1.c) &&
+        (upper(c3) >= body(c3) || closePos(c3) <= 0.65)) {
+      return make('bearish 3-candle deceleration', 'bearish',
+                  bear(c3) && c3.c < c2.c && nearResistance,
+                  [...ctxBear, 'corpos e progresso a encolher no topo']);
+    }
+    if ((priorDown || nearSupport) && bear(c1) && bear(c2) &&
+        body(c1) > body(c2) && body(c3) <= 0.55 * body(c1) &&
+        c2.c < c1.c && c3.l <= c2.l &&
+        (c2.c - c3.c) < (c1.c - c2.c) &&
+        (lower(c3) >= body(c3) || closePos(c3) >= 0.35)) {
+      return make('bullish 3-candle deceleration', 'bullish',
+                  bull(c3) && c3.c > c2.c && nearSupport,
+                  [...ctxBull, 'corpos e progresso a encolher no fundo']);
     }
     // Morning/evening doji star: estrela com a vela do meio doji.
     // Bebé abandonado acima continua a ter prioridade quando há gap
@@ -560,6 +670,25 @@ export function detectCandlePattern(candles, context = {}) {
                   ['pausa dentro da vela de impulso', 'fecho abaixo do impulso']);
     }
   }
+  // Separating lines (continuação): mesma abertura nas duas velas,
+  // primeira contra a tendência e segunda longa a retomar a direção
+  // fechando além do extremo da primeira. Sem tendência prévia ou sem
+  // abertura praticamente igual, não se inventa o padrão.
+  const sameOpen = Math.abs(last.o - prev.o) <= 0.05 * scale;
+  if (sameOpen && bear(prev) && bull(last) && bodyRatio(last) >= 0.55 &&
+      last.c > prev.h && body(last) >= 1.2 * body(prev) && priorUp) {
+    return make('bullish separating lines', 'bullish',
+                structural === 'bullish' || closePos(last) >= 0.75,
+                [...ctxBullContinuation,
+                 'mesma abertura e vela longa compradora a retomar a alta']);
+  }
+  if (sameOpen && bull(prev) && bear(last) && bodyRatio(last) >= 0.55 &&
+      last.c < prev.l && body(last) >= 1.2 * body(prev) && priorDown) {
+    return make('bearish separating lines', 'bearish',
+                structural === 'bearish' || closePos(last) <= 0.25,
+                [...ctxBearContinuation,
+                 'mesma abertura e vela longa vendedora a retomar a baixa']);
+  }
   // J-hook / pullback breakout: rompimento fechado de um nível, pullback
   // que testa sem fechar de volta para dentro e última vela a fazer o
   // gancho de volta na direção, acima/abaixo do extremo do pullback.
@@ -605,6 +734,41 @@ export function detectCandlePattern(candles, context = {}) {
     }
   }
 
+  if (cs.length >= 3) {
+    const [c1, c2, c3] = cs.slice(-3);
+    // Inside bar: fakey (falso rompimento e fecho além do extremo
+    // contrário da inside bar) ou breakout confirmado além do extremo
+    // da vela-mãe. Romper só a inside bar, sem a mãe, não confirma.
+    const motherInside = c2.h < c1.h && c2.l > c1.l && range(c2) < range(c1);
+    if (motherInside && c3.h > c2.h && bear(c3) && c3.c < c2.l &&
+        (priorUp || nearResistance)) {
+      return make('bearish fakey', 'bearish',
+                  bodyRatio(c3) >= 0.45 && c3.c < c1.l,
+                  [...ctxBear, 'falso rompimento para cima da inside bar',
+                   'fecho vendedor abaixo do mínimo da inside bar']);
+    }
+    if (motherInside && c3.l < c2.l && bull(c3) && c3.c > c2.h &&
+        (priorDown || nearSupport)) {
+      return make('bullish fakey', 'bullish',
+                  bodyRatio(c3) >= 0.45 && c3.c > c1.h,
+                  [...ctxBull, 'falso rompimento para baixo da inside bar',
+                   'fecho comprador acima do máximo da inside bar']);
+    }
+    if (motherInside && bull(c3) && bodyRatio(c3) >= 0.45 &&
+        c3.c > c1.h + 0.05 * scale && hasCtxBullContinuation) {
+      return make('bullish inside bar breakout', 'bullish',
+                  structural === 'bullish' || c3.c > c1.h + 0.2 * scale,
+                  [...ctxBullContinuation,
+                   'fecho acima do máximo da vela-mãe da inside bar']);
+    }
+    if (motherInside && bear(c3) && bodyRatio(c3) >= 0.45 &&
+        c3.c < c1.l - 0.05 * scale && hasCtxBearContinuation) {
+      return make('bearish inside bar breakout', 'bearish',
+                  structural === 'bearish' || c3.c < c1.l - 0.2 * scale,
+                  [...ctxBearContinuation,
+                   'fecho abaixo do mínimo da vela-mãe da inside bar']);
+    }
+  }
   // Kicker de alta/baixa: reversão brusca com gap REAL entre corpos —
   // a 2ª vela abre além da abertura da 1ª, sem sobreposição de corpos,
   // e fecha com corpo dominante além do extremo anterior. Sem gap real
@@ -896,6 +1060,236 @@ export function detectSupplyDemand(candles, atrVal = null) {
   return out;
 }
 
+// Padrões GRÁFICOS (fotos do Leomonde) com confirmação obrigatória por
+// rompimento da neckline/linha na vela FECHADA — nunca antecipar um
+// padrão ainda em formação. Swings reais (k=2) das últimas ~90 velas,
+// tolerância em ATR. Só devolve padrão CONFIRMADO (strength 'strong'):
+// fecho >=0,08× ATR além da linha, com a quebra nas últimas 3 velas
+// fechadas e preço ainda do lado certo. Sem quebra = null (neutro,
+// não fecha o filtro). Objetivo medido (altura do padrão / mastro)
+// vai só como referência de espaço até aos TP — NÃO muda TP 1:1/1:2/1:3.
+export function detectChartPattern(candles, atrVal = null) {
+  const none = { pattern: null, label: null, direction: null, strength: null,
+                 confirmed: false, neckline: null, measuredTarget: null,
+                 heightAtr: null, breakoutCandlesAgo: null, retest: false,
+                 context: [] };
+  if (!Array.isArray(candles) || candles.length < 25) return none;
+  const cs = candles.filter((c) => c && [c.o, c.h, c.l, c.c].every(Number.isFinite));
+  if (cs.length < 25) return none;
+  const scale = Number(atrVal) > 0 ? Number(atrVal)
+    : Math.max(cs.at(-1).h - cs.at(-1).l, 1e-9);
+  const last = cs.at(-1), n = cs.length;
+  const win = cs.slice(-90), off = n - win.length;
+  const sw = swings(win, 2);
+  // Sequência alternada de swings (comprime repetidos pelo extremo).
+  const seq = [...sw.hi.map((x) => ({ ...x, i: x.i + off, type: 'hi' })),
+               ...sw.lo.map((x) => ({ ...x, i: x.i + off, type: 'lo' }))]
+    .sort((a, b) => a.i - b.i);
+  const alt = [];
+  for (const p of seq) {
+    const prev = alt.at(-1);
+    if (prev && prev.type === p.type) {
+      if ((p.type === 'hi' && p.p > prev.p) || (p.type === 'lo' && p.p < prev.p)) {
+        alt[alt.length - 1] = p;
+      }
+    } else alt.push(p);
+  }
+  const his = alt.filter((x) => x.type === 'hi');
+  const los = alt.filter((x) => x.type === 'lo');
+  // Quebra confirmada e fresca: fecho além da linha por >=0,08× ATR,
+  // cruzamento nas últimas 3 velas fechadas, ainda do lado certo.
+  const confirmedBreak = (levelAt, dir) => {
+    const s = dir === 'bullish' ? 1 : -1;
+    if (s * (last.c - levelAt(n - 1)) < 0.08 * scale) return null;
+    for (let i = n - 1; i >= Math.max(1, n - 3); i--) {
+      if (s * (cs[i].c - levelAt(i)) >= 0.08 * scale &&
+          s * (cs[i - 1].c - levelAt(i - 1)) < 0.08 * scale) {
+        // Quebra + reteste: depois da quebra voltou a testar a linha
+        // (dentro de 0,25× ATR) sem fechar de volta para dentro.
+        let retest = false;
+        for (let j = i + 1; j < n; j++) {
+          const lv = levelAt(j);
+          if (Math.abs((dir === 'bullish' ? cs[j].l : cs[j].h) - lv) <= 0.25 * scale &&
+              s * (cs[j].c - lv) >= 0) retest = true;
+        }
+        return { ago: n - 1 - i, retest };
+      }
+    }
+    return null;
+  };
+  const candidates = [];
+  const push = (pattern, label, direction, levelAt, height, ctx) => {
+    const br = confirmedBreak(levelAt, direction);
+    if (!br || !(height >= 0.8 * scale)) return;
+    const s = direction === 'bullish' ? 1 : -1;
+    const neck = levelAt(n - 1);
+    candidates.push({ pattern, label, direction, strength: 'strong',
+      confirmed: true, neckline: neck,
+      measuredTarget: neck + s * height, heightAtr: +(height / scale).toFixed(2),
+      breakoutCandlesAgo: br.ago, retest: br.retest,
+      context: [...ctx, br.retest ? 'quebra + reteste da linha confirmado'
+                                   : 'quebra da neckline/linha confirmada no fecho'] });
+  };
+  const lineThrough = (a, b) => (i) =>
+    a.p + (b.p - a.p) * (i - a.i) / Math.max(1, b.i - a.i);
+  const flat = (pts, tol = 0.35) =>
+    Math.max(...pts.map((x) => x.p)) - Math.min(...pts.map((x) => x.p)) <= tol * scale;
+  const slopeAtr = (a, b) => (b.p - a.p) / scale / Math.max(1, b.i - a.i);
+
+  // --- Cabeça e ombros / invertido, três montanhas/rios ---
+  for (const top of [true, false]) {
+    const peaks = top ? his : los, valleys = top ? los : his;
+    if (peaks.length < 3) continue;
+    const [p1, p2, p3] = peaks.slice(-3);
+    if (p3.i < n - 25) continue;
+    const between = valleys.filter((v) => v.i > p1.i && v.i < p3.i);
+    if (between.length < 2) continue;
+    const v1 = between[0], v2 = between.at(-1);
+    const headExtreme = top ? (p2.p > p1.p + 0.3 * scale && p2.p > p3.p + 0.3 * scale)
+                            : (p2.p < p1.p - 0.3 * scale && p2.p < p3.p - 0.3 * scale);
+    if (!headExtreme) continue;
+    const height = Math.abs(p2.p - (v1.p + v2.p) / 2);
+    const shouldersEqual = Math.abs(p1.p - p3.p) <= 0.6 * scale;
+    if (shouldersEqual) {
+      push(top ? 'head-and-shoulders' : 'inverse-head-and-shoulders',
+           top ? 'cabeça e ombros' : 'cabeça e ombros invertido',
+           top ? 'bearish' : 'bullish', lineThrough(v1, v2), height,
+           ['ombros simétricos, cabeça destacada']);
+    } else {
+      push(top ? 'three-mountains' : 'three-rivers',
+           top ? 'três montanhas' : 'três rios',
+           top ? 'bearish' : 'bullish', lineThrough(v1, v2), height,
+           ['três picos/vales com o central destacado']);
+    }
+  }
+  // --- Topo/fundo duplo e triplo ---
+  for (const top of [true, false]) {
+    const peaks = top ? his : los, valleys = top ? los : his;
+    for (const count of [3, 2]) {
+      if (peaks.length < count) continue;
+      const pts = peaks.slice(-count);
+      if (pts.at(-1).i < n - 25 || pts.at(-1).i - pts[0].i < 6) continue;
+      if (!flat(pts)) continue;
+      const between = valleys.filter((v) => v.i > pts[0].i && v.i < pts.at(-1).i);
+      if (!between.length) continue;
+      const neckPt = top ? between.reduce((a, b) => (b.p < a.p ? b : a))
+                         : between.reduce((a, b) => (b.p > a.p ? b : a));
+      const height = Math.abs(pts[0].p - neckPt.p);
+      push(top ? (count === 3 ? 'triple-top' : 'double-top')
+               : (count === 3 ? 'triple-bottom' : 'double-bottom'),
+           top ? (count === 3 ? 'topo triplo' : 'topo duplo')
+               : (count === 3 ? 'fundo triplo' : 'fundo duplo'),
+           top ? 'bearish' : 'bullish', () => neckPt.p, height,
+           [`${count} toques no mesmo nível (tolerância 0,35× ATR)`]);
+      break;
+    }
+  }
+  // --- Linhas de tendência: cunha, triângulo, retângulo, canal, alargamento ---
+  if (his.length >= 2 && los.length >= 2) {
+    const [h1, h2] = his.slice(-2), [l1, l2] = los.slice(-2);
+    const span = Math.max(h2.i, l2.i) - Math.min(h1.i, l1.i);
+    if (span >= 10 && Math.max(h2.i, l2.i) >= n - 25) {
+      const sHi = slopeAtr(h1, h2), sLo = slopeAtr(l1, l2);
+      const upper = lineThrough(h1, h2), lower = lineThrough(l1, l2);
+      const heightNow = upper(n - 1) - lower(n - 1);
+      const heightStart = upper(Math.min(h1.i, l1.i)) - lower(Math.min(h1.i, l1.i));
+      const flatHi = Math.abs(sHi) <= 0.02, flatLo = Math.abs(sLo) <= 0.02;
+      const converging = heightNow < heightStart - 0.3 * scale && heightNow > 0;
+      const diverging = heightNow > heightStart + 0.3 * scale;
+      if (heightNow >= 0.8 * scale) {
+        if (flatHi && flatLo && flat([h1, h2]) && flat([l1, l2])) {
+          push('rectangle-bullish', 'retângulo rompido para cima', 'bullish', upper, heightNow, ['topo e fundo planos']);
+          push('rectangle-bearish', 'retângulo rompido para baixo', 'bearish', lower, heightNow, ['topo e fundo planos']);
+        } else if (flatHi && sLo > 0.02) {
+          push('ascending-triangle', 'triângulo ascendente', 'bullish', upper, heightStart, ['resistência plana, fundos ascendentes']);
+        } else if (flatLo && sHi < -0.02) {
+          push('descending-triangle', 'triângulo descendente', 'bearish', lower, heightStart, ['suporte plano, topos descendentes']);
+        } else if (sHi < -0.02 && sLo > 0.02 && converging) {
+          push('symmetrical-triangle-bullish', 'triângulo simétrico rompido para cima', 'bullish', upper, heightStart, ['linhas convergentes']);
+          push('symmetrical-triangle-bearish', 'triângulo simétrico rompido para baixo', 'bearish', lower, heightStart, ['linhas convergentes']);
+        } else if (sHi > 0.02 && sLo > 0.02 && converging) {
+          push('rising-wedge', 'cunha ascendente', 'bearish', lower, heightStart, ['subida a comprimir — quebra para baixo']);
+        } else if (sHi < -0.02 && sLo < -0.02 && converging) {
+          push('falling-wedge', 'cunha descendente', 'bullish', upper, heightStart, ['queda a comprimir — quebra para cima']);
+        } else if (diverging) {
+          push('broadening-bullish', 'alargamento rompido para cima', 'bullish', upper, heightNow, ['linhas divergentes']);
+          push('broadening-bearish', 'alargamento rompido para baixo', 'bearish', lower, heightNow, ['linhas divergentes']);
+        } else if (Math.abs(sHi - sLo) <= 0.02 && sHi > 0.02) {
+          push('ascending-channel', 'canal de alta rompido para cima', 'bullish', upper, heightNow, ['linhas paralelas ascendentes']);
+          push('ascending-channel-breakdown', 'canal de alta perdido para baixo', 'bearish', lower, heightNow, ['linhas paralelas ascendentes']);
+        } else if (Math.abs(sHi - sLo) <= 0.02 && sHi < -0.02) {
+          push('descending-channel', 'canal de baixa rompido para baixo', 'bearish', lower, heightNow, ['linhas paralelas descendentes']);
+          push('descending-channel-breakout', 'canal de baixa rompido para cima', 'bullish', upper, heightNow, ['linhas paralelas descendentes']);
+        }
+      }
+    }
+  }
+  // --- Bandeira e flâmula: mastro forte + consolidação curta ---
+  for (const dir of ['bullish', 'bearish']) {
+    const s = dir === 'bullish' ? 1 : -1;
+    for (let consLen = 4; consLen <= 15; consLen++) {
+      const consStart = n - 1 - consLen;
+      if (consStart < 12) continue;
+      const cons = cs.slice(consStart, n - 1);
+      const poleBase = cs.slice(Math.max(0, consStart - 12), consStart);
+      if (poleBase.length < 5) continue;
+      const poleMove = s * (cs[consStart].c - poleBase[0].c);
+      if (poleMove < 2.5 * scale) continue;
+      const consHi = Math.max(...cons.map((c) => c.h));
+      const consLo = Math.min(...cons.map((c) => c.l));
+      const retrace = s * (cs[consStart].c - (dir === 'bullish' ? consLo : consHi));
+      if (retrace > 0.5 * poleMove || consHi - consLo > 0.6 * poleMove) continue;
+      const firstHalf = cons.slice(0, Math.ceil(cons.length / 2));
+      const secondHalf = cons.slice(Math.floor(cons.length / 2));
+      const rangeOf = (arr) => Math.max(...arr.map((c) => c.h)) - Math.min(...arr.map((c) => c.l));
+      const contracting = rangeOf(secondHalf) < rangeOf(firstHalf) * 0.8;
+      const level = dir === 'bullish' ? consHi : consLo;
+      push(contracting ? `${dir}-pennant` : `${dir}-flag`,
+           contracting ? (dir === 'bullish' ? 'flâmula de alta' : 'flâmula de baixa')
+                       : (dir === 'bullish' ? 'bandeira de alta' : 'bandeira de baixa'),
+           dir, () => level, poleMove,
+           [`mastro de ${(poleMove / scale).toFixed(1)}× ATR, consolidação curta`]);
+      break;
+    }
+  }
+  // --- Cup and handle / invertido (aproximação por swings/janela) ---
+  for (const inv of [false, true]) {
+    for (const winLen of [50, 40, 30]) {
+      if (n < winLen + 5) continue;
+      const w = cs.slice(n - winLen - 1, n - 1);
+      const third = Math.floor(winLen / 3);
+      const left = w.slice(0, third), mid = w.slice(third, 2 * third), right = w.slice(2 * third);
+      const rimL = inv ? Math.min(...left.map((c) => c.l)) : Math.max(...left.map((c) => c.h));
+      const rimR = inv ? Math.min(...right.map((c) => c.l)) : Math.max(...right.map((c) => c.h));
+      const extreme = inv ? Math.max(...mid.map((c) => c.h)) : Math.min(...mid.map((c) => c.l));
+      const depth = Math.abs(rimL - extreme);
+      if (depth < 2 * scale || Math.abs(rimL - rimR) > 0.6 * scale) continue;
+      // Fundo/topo arredondado: vários fechos perto do extremo no meio.
+      const nearExtreme = mid.filter((c) => Math.abs(c.c - extreme) <= 0.5 * scale).length;
+      if (nearExtreme < 3) continue;
+      // Asa: últimos ~1/6 com recuo raso (<40% da profundidade).
+      const handle = w.slice(-Math.max(3, Math.floor(winLen / 6)));
+      const handleExtreme = inv ? Math.max(...handle.map((c) => c.h))
+                                : Math.min(...handle.map((c) => c.l));
+      if (Math.abs(rimR - handleExtreme) > 0.4 * depth) continue;
+      push(inv ? 'inverse-cup-and-handle' : 'cup-and-handle',
+           inv ? 'cup and handle invertido' : 'cup and handle',
+           inv ? 'bearish' : 'bullish', () => rimR, depth,
+           ['taça arredondada + asa rasa, quebra do bordo']);
+      break;
+    }
+  }
+  if (!candidates.length) return none;
+  // Prioridade: quebra mais fresca; na mesma frescura, padrões de
+  // reversão (cabeça e ombros, duplo/triplo, montanhas/rios, cup)
+  // vencem leituras geométricas genéricas (triângulo/canal/retângulo).
+  const reversal = /head-and-shoulders|double-|triple-|mountains|rivers|cup/;
+  candidates.sort((a, b) => a.breakoutCandlesAgo - b.breakoutCandlesAgo ||
+    (reversal.test(b.pattern) - reversal.test(a.pattern)) ||
+    b.heightAtr - a.heightAtr);
+  return candidates[0];
+}
+
 // Rejeição de suporte/resistência com vela de confirmação: pavio além
 // do nível, fecho de volta para dentro e corpo/fecho na direção da
 // rejeição. Sem fecho de confirmação não conta.
@@ -913,6 +1307,207 @@ export function detectLevelRejection(candle, support = null, resistance = null, 
     return { direction: 'bearish', level: resistance };
   }
   return null;
+}
+
+
+// Divergência RSI regular e escondida, só com swings reais e RSI nos
+// dois extremos (diferença >= 3 pontos, para não ler ruído):
+//   regular bearish: preço HH, RSI LH (reversão/exaustão de alta)
+//   regular bullish: preço LL, RSI HL (reversão/exaustão de baixa)
+//   escondida bullish: preço HL, RSI LL (continuação de alta)
+//   escondida bearish: preço LH, RSI HH (continuação de baixa)
+// Regular tem prioridade sobre escondida quando ambas aparecem.
+export function detectRsiDivergence(candles, rsiVals) {
+  const none = { direction: null, type: null, label: null, context: [] };
+  if (!Array.isArray(candles) || !Array.isArray(rsiVals) ||
+      candles.length < 30 || rsiVals.length < candles.length) return none;
+  const win = candles.slice(-100), offset = candles.length - win.length;
+  const sw = swings(win);
+  const pair = (pts) => {
+    if (pts.length < 2) return null;
+    const [p1, p2] = pts.slice(-2);
+    const r1 = rsiVals[offset + p1.i], r2 = rsiVals[offset + p2.i];
+    if (!Number.isFinite(r1) || !Number.isFinite(r2)) return null;
+    return { p1, p2, r1, r2 };
+  };
+  const hi = pair(sw.hi), lo = pair(sw.lo);
+  if (hi && hi.p2.p > hi.p1.p && hi.r2 < hi.r1 - 3) {
+    return { direction: 'bearish', type: 'regular',
+             label: 'divergência RSI regular bearish',
+             context: ['preço em máximo mais alto, RSI em máximo mais baixo'] };
+  }
+  if (lo && lo.p2.p < lo.p1.p && lo.r2 > lo.r1 + 3) {
+    return { direction: 'bullish', type: 'regular',
+             label: 'divergência RSI regular bullish',
+             context: ['preço em mínimo mais baixo, RSI em mínimo mais alto'] };
+  }
+  if (lo && lo.p2.p > lo.p1.p && lo.r2 < lo.r1 - 3) {
+    return { direction: 'bullish', type: 'hidden',
+             label: 'divergência RSI escondida bullish',
+             context: ['preço em mínimo mais alto, RSI em mínimo mais baixo (continuação de alta)'] };
+  }
+  if (hi && hi.p2.p < hi.p1.p && hi.r2 > hi.r1 + 3) {
+    return { direction: 'bearish', type: 'hidden',
+             label: 'divergência RSI escondida bearish',
+             context: ['preço em máximo mais baixo, RSI em máximo mais alto (continuação de baixa)'] };
+  }
+  return none;
+}
+
+// Bases de continuação (saucer/flat/square box/ascending/high tight
+// flag/3 tight closes/short stroke) SÓ confirmadas por rompimento do
+// pivot no fecho da última vela fechada, após avanço prévio real.
+// Base em formação = null (neutro, não fecha o filtro nem se inventa
+// nome). Objetivo medido = pivot + profundidade, só referência de
+// espaço — TP continua 1:1/1:2/1:3 do risco real.
+export function detectBasePattern(candles, atrVal = null) {
+  const none = { pattern: null, label: null, direction: null,
+                 strength: null, confirmed: false, pivot: null,
+                 measuredTarget: null, depthAtr: null, baseCandles: null,
+                 context: [] };
+  if (!Array.isArray(candles) || candles.length < 18) return none;
+  const cs = candles.filter((c) => c && [c.o, c.h, c.l, c.c].every(Number.isFinite));
+  if (cs.length < 18) return none;
+  const last = cs.at(-1), prev = cs.at(-2);
+  const scale = Number(atrVal) > 0 ? Number(atrVal)
+    : Math.max(last.h - last.l, 1e-9);
+  const bodyRatio = Math.abs(last.c - last.o) / Math.max(last.h - last.l, 1e-9);
+  const closePos = (last.c - last.l) / Math.max(last.h - last.l, 1e-9);
+  if (!(last.c > last.o && bodyRatio >= 0.4 && closePos >= 0.6)) return none;
+  const make = (pattern, label, pivot, depth, baseCandles, context) => ({
+    pattern, label, direction: 'bullish', strength: 'strong',
+    confirmed: true, pivot, measuredTarget: pivot + depth,
+    depthAtr: +(depth / scale).toFixed(2), baseCandles, context,
+  });
+  // Avanço prévio até ao pico antes de um índice (em ATR).
+  const advanceBefore = (endIdx, lookback = 30) => {
+    const seg = cs.slice(Math.max(0, endIdx - lookback), endIdx);
+    if (seg.length < 5) return null;
+    const peak = Math.max(...seg.map((c) => c.h));
+    const peakIdx = Math.max(0, endIdx - lookback) +
+      seg.findIndex((c) => c.h === peak);
+    const startLow = Math.min(...cs.slice(Math.max(0, peakIdx - lookback),
+                                          peakIdx + 1).map((c) => c.l));
+    return { peak, peakIdx, advance: peak - startLow };
+  };
+  // 3 tight closes: três fechos praticamente iguais após avanço,
+  // com rompimento do máximo recente no fecho.
+  const tight = cs.slice(-4, -1);
+  const tightCloseRange = Math.max(...tight.map((c) => c.c)) -
+    Math.min(...tight.map((c) => c.c));
+  const tightPivot = Math.max(...cs.slice(-11, -1).map((c) => c.h));
+  const advTight = advanceBefore(cs.length - 4);
+  if (advTight && advTight.advance >= 3 * scale &&
+      tightCloseRange <= 0.18 * scale &&
+      tight.every((c) => c.h - c.l <= 0.9 * scale) &&
+      prev.c <= tightPivot + 0.02 * scale &&
+      last.c > tightPivot + 0.08 * scale) {
+    return make('three-tight-closes', 'base 3 tight closes', tightPivot,
+                Math.max(tightPivot - Math.min(...tight.map((c) => c.l)), 0.3 * scale),
+                3,
+                ['três fechos apertados após avanço',
+                 'rompimento do pivot no fecho']);
+  }
+  // Short stroke: avanço forte, pausa de 1–3 velas pequenas e rasas
+  // junto ao topo e rompimento do pico no fecho.
+  for (let pause = 1; pause <= 3; pause++) {
+    const peakIdx = cs.length - 2 - pause;
+    if (peakIdx < 6) continue;
+    const peakCandle = cs[peakIdx];
+    const pullback = cs.slice(peakIdx + 1, -1);
+    const adv = advanceBefore(peakIdx + 1);
+    const priorHigh = Math.max(...cs.slice(Math.max(0, peakIdx - 15), peakIdx)
+      .map((c) => c.h));
+    if (adv && adv.advance >= 4 * scale &&
+        peakCandle.c > peakCandle.o &&
+        Math.abs(peakCandle.c - peakCandle.o) /
+          Math.max(peakCandle.h - peakCandle.l, 1e-9) >= 0.45 &&
+        peakCandle.h > priorHigh + 0.1 * scale &&
+        pullback.every((c) => Math.abs(c.c - c.o) <= 0.6 * scale &&
+                              c.l >= peakCandle.h - 1.0 * scale &&
+                              c.c < peakCandle.h) &&
+        prev.c <= peakCandle.h + 0.02 * scale &&
+        last.c > peakCandle.h + 0.08 * scale) {
+      return make('short-stroke', 'base short stroke', peakCandle.h,
+                  Math.max(peakCandle.h - Math.min(...pullback.map((c) => c.l)), 0.3 * scale),
+                  pause,
+                  ['avanço forte, pausa curta e rasa junto ao topo',
+                   'rompimento do pico no fecho']);
+    }
+  }
+  // Bases com duração: avaliar janelas e ficar com a leitura mais
+  // específica (high tight > ascending > saucer > square > flat).
+  const candidates = [];
+  for (let len = 5; len <= 40 && cs.length - 1 - len >= 5; len++) {
+    const start = cs.length - 1 - len;
+    const base = cs.slice(start, -1);
+    const pivot = Math.max(...base.map((c) => c.h));
+    const low = Math.min(...base.map((c) => c.l));
+    const depth = pivot - low;
+    if (!(last.c > pivot + 0.08 * scale &&
+          prev.c <= pivot + 0.02 * scale)) continue;
+    const adv = advanceBefore(start);
+    if (!adv) continue;
+    const third = Math.max(1, Math.floor(len / 3));
+    const t1 = base.slice(0, third), t2 = base.slice(third, third * 2),
+          t3 = base.slice(third * 2);
+    const loOf = (x) => Math.min(...x.map((c) => c.l));
+    const hiOf = (x) => Math.max(...x.map((c) => c.h));
+    const closeSlope = (base.at(-1).c - base[0].c) / scale;
+    const topTouches = base.filter((c) => c.h >= pivot - 0.2 * scale).length;
+    const bottomTouches = base.filter((c) => c.l <= low + 0.2 * scale).length;
+    const nearPeak = Math.abs(pivot - adv.peak) <= 0.6 * scale;
+    const push = (rank, pattern, label, context) =>
+      candidates.push({ rank: rank + len * 1.5, pattern, label, pivot,
+                        depth, len, context });
+    const peakPriorHigh = adv.peakIdx > 0
+      ? Math.max(...cs.slice(Math.max(0, adv.peakIdx - 20), adv.peakIdx)
+          .map((c) => c.h)) : -Infinity;
+    if (len <= 15 && adv.advance >= 6 * scale &&
+        adv.advance / Math.max(adv.peak - adv.advance, 1e-9) >= 0.35 && nearPeak &&
+        start - adv.peakIdx <= 2 && adv.peak > peakPriorHigh + 0.1 * scale &&
+        depth <= Math.min(2.2 * scale, 0.28 * adv.advance)) {
+      push(100, 'high-tight-flag', 'base high tight flag',
+           ['avanço muito forte e bandeira curta e apertada junto ao topo',
+            'rompimento do pivot no fecho']);
+    }
+    if (len >= 12 && adv.advance >= 3 * scale && nearPeak &&
+        depth <= 4 * scale &&
+        loOf(t2) >= loOf(t1) + 0.15 * scale &&
+        loOf(t3) >= loOf(t2) + 0.15 * scale &&
+        hiOf(t3) >= hiOf(t1) - 0.3 * scale) {
+      push(90, 'ascending-base', 'base ascendente (ascending base)',
+           ['mínimos de pullback ascendentes dentro da base',
+            'rompimento do pivot no fecho']);
+    }
+    if (len >= 15 && depth <= 4.5 * scale &&
+        loOf(t2) <= Math.min(loOf(t1), loOf(t3)) - 0.5 * scale &&
+        Math.abs(hiOf(t1) - hiOf(t3)) <= 1.0 * scale &&
+        t3.at(-1).c >= pivot - 0.6 * scale &&
+        (adv.advance >= 2.5 * scale || depth >= 2 * scale)) {
+      push(85, 'saucer-base', 'base saucer (taça arredondada)',
+           ['fundo arredondado em U com recuperação até ao bordo',
+            'rompimento do pivot no fecho']);
+    }
+    if (len >= 10 && adv.advance >= 3 * scale && nearPeak &&
+        depth >= 1.2 * scale && depth <= 2.5 * scale && topTouches >= 2 && bottomTouches >= 2 &&
+        Math.abs(closeSlope) <= 0.8) {
+      push(80, 'square-box-base', 'base square box',
+           ['caixa lateral com toques no topo e no fundo da base',
+            'rompimento do pivot no fecho']);
+    }
+    if (len >= 8 && adv.advance >= 3 * scale && nearPeak &&
+        depth <= 1.8 * scale && Math.abs(closeSlope) <= 0.8) {
+      push(70, 'flat-base', 'base flat (plana)',
+           ['base plana e rasa após avanço',
+            'rompimento do pivot no fecho']);
+    }
+  }
+  if (!candidates.length) return none;
+  candidates.sort((x, y) => y.rank - x.rank);
+  const best = candidates[0];
+  return make(best.pattern, best.label, best.pivot, best.depth, best.len,
+              best.context);
 }
 
 export function analyze(asset, tf, cs, options = {}) {
@@ -992,18 +1587,10 @@ export function analyze(asset, tf, cs, options = {}) {
     if (closed[i].c < closed[i].o && closed[i + 1].c > closed[i].h) ob = 'bullish';
     if (closed[i].c > closed[i].o && closed[i + 1].c < closed[i].l) ob = 'bearish';
   }
-  // Divergência RSI: preço faz novo extremo, RSI não acompanha.
-  let divergence = null;
-  if (sw.hi.length >= 2) {
-    const [p1, p2] = sw.hi.slice(-2), offset = closed.length - 100;
-    const r1 = rsiVals[offset + p1.i], r2 = rsiVals[offset + p2.i];
-    if (p2.p > p1.p && r1 !== null && r2 !== null && r2 < r1 - 3) divergence = 'bearish';
-  }
-  if (!divergence && sw.lo.length >= 2) {
-    const [p1, p2] = sw.lo.slice(-2), offset = closed.length - 100;
-    const r1 = rsiVals[offset + p1.i], r2 = rsiVals[offset + p2.i];
-    if (p2.p < p1.p && r1 !== null && r2 !== null && r2 > r1 + 3) divergence = 'bullish';
-  }
+  // Divergência RSI regular (reversão) e escondida (continuação),
+  // só com swings reais e diferença de RSI >= 3 pontos.
+  const divergenceInfo = detectRsiDivergence(closed, rsiVals);
+  const divergence = divergenceInfo.direction;
   const prevCandle = closed.at(-2);
   const body = Math.abs(confirm.c - confirm.o), candleRange = Math.max(confirm.h - confirm.l, 1e-9);
 
@@ -1042,6 +1629,13 @@ export function analyze(asset, tf, cs, options = {}) {
     structuralBreakout,
   });
   const pattern = patternInfo.pattern;
+  // Padrão gráfico só CONFIRMADO por quebra da neckline/linha no fecho
+  // (nunca antecipado em formação). Objetivo medido = referência de
+  // espaço até aos TP, sem mudar TP 1:1/1:2/1:3.
+  const chartPatternInfo = detectChartPattern(closed, a);
+  // Base de continuação só confirmada por rompimento do pivot no
+  // fecho; em formação fica neutra (não inventar nome nem fechar).
+  const basePatternInfo = detectBasePattern(closed, a);
 
   // Nível realmente atravessado pela vela de confirmação (o mais
   // exigente dos candidatos cruzados), para classificar o rompimento.
@@ -1134,13 +1728,28 @@ export function analyze(asset, tf, cs, options = {}) {
   if (don.breakout === 'bearish') add(-5, 'Rompimento Donchian 20 para baixo');
   if (fibGoldenZone) add(impulse === 'bullish' ? 5 : -5,
     `Pullback na zona dourada Fibonacci 38.2–61.8% (${(retracement * 100).toFixed(0)}%)`);
-  if (divergence === 'bullish') add(6, 'Divergência RSI bullish');
-  if (divergence === 'bearish') add(-6, 'Divergência RSI bearish');
+  if (divergence) {
+    const pts = divergenceInfo.type === 'regular' ? 6 : 4;
+    add(divergence === 'bullish' ? pts : -pts,
+        `${divergenceInfo.label[0].toUpperCase()}${divergenceInfo.label.slice(1)}` +
+        ` (${divergenceInfo.context.join('; ')})`);
+  }
   if (patternInfo.direction) {
     const pts = patternInfo.strength === 'strong' ? 7 : 3;
     add(patternInfo.direction === 'bullish' ? pts : -pts,
         `Padrão ${patternInfo.strength === 'strong' ? 'forte' : 'moderado'}: ${pattern}` +
         (patternInfo.context.length ? ` (${patternInfo.context.join('; ')})` : ''));
+  }
+  if (chartPatternInfo.pattern) {
+    add(chartPatternInfo.direction === 'bullish' ? 8 : -8,
+        `Padrão gráfico confirmado: ${chartPatternInfo.label} ` +
+        `(${chartPatternInfo.context.join('; ')}; objetivo medido ` +
+        `${chartPatternInfo.measuredTarget.toFixed(2)} só como referência de espaço)`);
+  }
+  if (basePatternInfo.pattern) {
+    add(8, `Base confirmada: ${basePatternInfo.label} ` +
+        `(${basePatternInfo.context.join('; ')}; objetivo medido ` +
+        `${basePatternInfo.measuredTarget.toFixed(2)} só como referência de espaço)`);
   }
   if (pattern === 'doji') reasons.push('Vela doji — indecisão');
   else if (patternInfo.pattern && !patternInfo.direction) {
@@ -1250,7 +1859,8 @@ export function analyze(asset, tf, cs, options = {}) {
                  adxInfo.plusDi > adxInfo.minusDi ? 1 : -1]),
     momentum: vote([m.hist > 0 ? 1 : -1, r > 50 ? 1 : -1,
                     stoch.k !== null ? (stoch.k > 50 ? 1 : -1) : 0,
-                    cciVal !== null ? (cciVal > 0 ? 1 : -1) : 0]),
+                    cciVal !== null ? (cciVal > 0 ? 1 : -1) : 0,
+                    divergence === 'bullish' ? 1 : divergence === 'bearish' ? -1 : 0]),
     volatility: squeeze ? 'neutral' : vote([bb.percentB > 0.5 ? 1 : -1]),
     volume: !volumeReliable ? 'neutral'
       : vote([obvInfo.slope > 0.15 ? 1 : obvInfo.slope < -0.15 ? -1 : 0,
@@ -1268,7 +1878,10 @@ export function analyze(asset, tf, cs, options = {}) {
                      breakout.quality === 'strong' ? (breakout.direction === 'bullish' ? 1 : -1) : 0,
                      retest ? (retest.direction === 'bullish' ? 1 : -1) : 0,
                      rejection ? (rejection.direction === 'bullish' ? 1 : -1) : 0,
-                     zoneFavor ? (zoneFavor === 'bullish' ? 1 : -1) : 0]),
+                     zoneFavor ? (zoneFavor === 'bullish' ? 1 : -1) : 0,
+                     chartPatternInfo.direction === 'bullish' ? 1
+                       : chartPatternInfo.direction === 'bearish' ? -1 : 0,
+                     basePatternInfo.pattern ? 1 : 0]),
   };
   const dirWord = dir === 'BUY' ? 'bullish' : 'bearish';
   const againstWord = dir === 'BUY' ? 'bearish' : 'bullish';
@@ -1281,7 +1894,13 @@ export function analyze(asset, tf, cs, options = {}) {
   const breakoutLabel = breakout.quality === 'strong' ? 'forte'
     : breakout.quality === 'weak' ? 'fraco — não entrar'
     : breakout.quality === 'moderate' ? 'moderado' : 'sem rompimento';
-  const entryTrigger = (breakout.quality === 'strong' &&
+  const chartFavor = chartPatternInfo.direction === dirWord;
+  const entryTrigger = (chartFavor && chartPatternInfo.retest)
+    ? `quebra + reteste da neckline (${chartPatternInfo.label})`
+    : (dir === 'BUY' && basePatternInfo.pattern)
+      ? `rompimento do pivot da base (${basePatternInfo.label})`
+    : chartFavor ? `quebra da neckline/linha (${chartPatternInfo.label})`
+    : (breakout.quality === 'strong' &&
       ((dir === 'BUY' && breakout.direction === 'bullish') ||
        (dir === 'SELL' && breakout.direction === 'bearish')))
     ? 'confirmação de rompimento'
@@ -1297,6 +1916,9 @@ export function analyze(asset, tf, cs, options = {}) {
     `padrão ${pattern ? `${pattern} (${patternInfo.strength === 'strong' ? 'forte' : 'moderado'})` : 'sem padrão'}` +
     `${retest ? ` · reteste ${retest.direction === 'bullish' ? 'de alta' : 'de baixa'} confirmado` : ''}` +
     `${zoneFavor ? ` · zona de ${zoneFavor === 'bullish' ? 'demanda' : 'oferta'}` : ''}` +
+    `${chartPatternInfo.pattern ? ` · padrão gráfico ${chartPatternInfo.label} confirmado` : ''}` +
+    `${basePatternInfo.pattern ? ` · base ${basePatternInfo.label} confirmada` : ''}` +
+    `${divergence ? ` · ${divergenceInfo.label}` : ''}` +
     `${entryTrigger ? ` · gatilho: ${entryTrigger}` : ''}`);
 
   // SL além da estrutura quando isso não alarga absurdamente face a
@@ -1311,9 +1933,12 @@ export function analyze(asset, tf, cs, options = {}) {
   // > borda afastada da zona > suporte/resistência mais próximo.
   const invalidationPriority = dir === 'BUY'
     ? [retest?.direction === 'bullish' ? retest.level : null,
+       chartPatternInfo.direction === 'bullish' ? chartPatternInfo.neckline : null,
        breakout.direction === 'bullish' ? breakout.level : null,
+       basePatternInfo.pattern ? basePatternInfo.pivot : null,
        zones.demand?.low, nearestSupport]
     : [retest?.direction === 'bearish' ? retest.level : null,
+       chartPatternInfo.direction === 'bearish' ? chartPatternInfo.neckline : null,
        breakout.direction === 'bearish' ? breakout.level : null,
        zones.supply?.high, nearestResistance];
   const structuralLevel = invalidationPriority.find((x) =>
@@ -1369,7 +1994,30 @@ export function analyze(asset, tf, cs, options = {}) {
       structure: hh && hl ? 'Bullish HH/HL' : lh && ll ? 'Bearish LH/LL'
         : 'Mista / transição (possível CHOCH a vigiar)',
       bos: bosBull ? 'bullish' : bosBear ? 'bearish' : null, choch,
-      sweep, fvg, orderBlock: ob, divergence, pattern,
+      sweep, fvg, orderBlock: ob, divergence,
+      divergenceType: divergenceInfo.type,
+      divergenceLabel: divergenceInfo.label,
+      divergenceContext: divergenceInfo.context, pattern,
+      basePattern: basePatternInfo.pattern,
+      basePatternLabel: basePatternInfo.label,
+      basePatternDirection: basePatternInfo.direction,
+      basePatternStrength: basePatternInfo.strength,
+      basePatternConfirmed: basePatternInfo.confirmed,
+      basePatternPivot: fmt(basePatternInfo.pivot),
+      basePatternMeasuredTarget: fmt(basePatternInfo.measuredTarget),
+      basePatternDepthAtr: basePatternInfo.depthAtr,
+      basePatternCandles: basePatternInfo.baseCandles,
+      basePatternContext: basePatternInfo.context,
+      chartPattern: chartPatternInfo.pattern,
+      chartPatternLabel: chartPatternInfo.label,
+      chartPatternDirection: chartPatternInfo.direction,
+      chartPatternStrength: chartPatternInfo.strength,
+      chartPatternConfirmed: chartPatternInfo.confirmed,
+      chartPatternNeckline: fmt(chartPatternInfo.neckline),
+      chartPatternMeasuredTarget: fmt(chartPatternInfo.measuredTarget),
+      chartPatternHeightAtr: chartPatternInfo.heightAtr,
+      chartPatternRetest: chartPatternInfo.retest,
+      chartPatternContext: chartPatternInfo.context,
       patternDirection: patternInfo.direction,
       patternStrength: patternInfo.strength, patternContext: patternInfo.context,
       breakoutValid, entryTrigger,

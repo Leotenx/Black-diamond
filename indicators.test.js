@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   analyze, validateCandles, ema, rsiSeries, atr, macd, adx, supertrend,
   stochastic, cci, bollinger, keltner, donchian, classicPivots,
-  obv, mfi, sessionVwap, BOT_VERSION, classifyBreakoutCandle,
+  obv, mfi, sessionVwap, BOT_VERSION, classifyBreakoutCandle, detectChartPattern,
 } from './indicators.js';
 
 const candle = (t, c, v = 100, spread = 1) =>
@@ -416,4 +416,264 @@ test('SL além da estrutura só dentro de 1,6–2,4× ATR; TP do risco real', ()
   assert.ok(s.stopLoss < s.indicators.structuralLevel);
   const risk = Math.abs(s.entry - s.stopLoss);
   assert.ok(Math.abs(Math.abs(s.takeProfit3 - s.entry) - 3 * risk) < 0.05);
+});
+
+// Padrões gráficos: caminho por pontos (interpolado), ATR=2.
+const pathCandles = (points, perLeg = 6) => {
+  const closes = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    for (let j = 0; j < perLeg; j++) {
+      closes.push(points[i] + (points[i + 1] - points[i]) * j / perLeg);
+    }
+  }
+  closes.push(points.at(-1));
+  const base = Array.from({ length: 30 }, (_, i) => points[0] + Math.sin(i) * 0.1);
+  return series([...base, ...closes], Date.UTC(2026, 11, 15), 1800000)
+    .map((c) => ({ ...c, h: Math.max(c.o, c.c) + 0.1, l: Math.min(c.o, c.c) - 0.1 }));
+};
+
+test('padrão gráfico: topo duplo só confirma com quebra da neckline', () => {
+  const forming = detectChartPattern(pathCandles([100, 110, 101, 110, 104]), 2);
+  assert.notEqual(forming.pattern, 'double-top'); // sem quebra, não antecipa
+  const confirmed = detectChartPattern(pathCandles([100, 110, 101, 110, 99]), 2);
+  assert.equal(confirmed.direction, 'bearish');
+  assert.ok(['double-top', 'triple-top'].includes(confirmed.pattern), confirmed.pattern);
+  assert.equal(confirmed.confirmed, true);
+  assert.ok(confirmed.measuredTarget < confirmed.neckline); // objetivo medido
+});
+
+test('padrão gráfico: cabeça e ombros e invertido', () => {
+  const hs = detectChartPattern(pathCandles([100, 108, 102, 113, 102, 108, 99]), 2);
+  assert.equal(hs.pattern, 'head-and-shoulders', JSON.stringify(hs));
+  assert.equal(hs.direction, 'bearish');
+  const inv = detectChartPattern(pathCandles([112, 104, 110, 99, 110, 104, 113]), 2);
+  assert.equal(inv.pattern, 'inverse-head-and-shoulders', JSON.stringify(inv));
+  assert.equal(inv.direction, 'bullish');
+  assert.ok(inv.measuredTarget > inv.neckline);
+});
+
+test('padrão gráfico: fundo duplo, triângulo ascendente e retângulo', () => {
+  const db = detectChartPattern(pathCandles([112, 102, 111, 102, 113]), 2);
+  assert.equal(db.direction, 'bullish');
+  assert.ok(['double-bottom', 'triple-bottom'].includes(db.pattern), db.pattern);
+  const tri = detectChartPattern(
+    pathCandles([100, 110, 102, 110, 105, 110, 107, 112.5]), 2);
+  assert.equal(tri.direction, 'bullish', JSON.stringify(tri));
+  const rect = detectChartPattern(
+    pathCandles([105, 110, 100, 110, 100, 110, 100, 112.5]), 2);
+  assert.equal(rect.direction, 'bullish', JSON.stringify(rect));
+});
+
+test('padrão gráfico: cunha ascendente quebra para baixo; descendente para cima', () => {
+  const rising = detectChartPattern(
+    pathCandles([100, 108, 102, 110, 105, 111, 107, 111.5, 104]), 2);
+  assert.equal(rising.direction, 'bearish', JSON.stringify(rising));
+  const falling = detectChartPattern(
+    pathCandles([112, 104, 110, 102, 107, 101, 105, 100.5, 108]), 2);
+  assert.equal(falling.direction, 'bullish', JSON.stringify(falling));
+});
+
+test('padrão gráfico: bandeira de alta com mastro e objetivo medido do mastro', () => {
+  const flag = detectChartPattern(
+    pathCandles([100, 112], 10).concat(
+      pathCandles([112, 110.5, 111.5, 110.8, 113.5], 3).slice(30)), 2);
+  assert.equal(flag.direction, 'bullish', JSON.stringify(flag));
+  assert.ok(flag.measuredTarget > flag.neckline);
+});
+
+test('padrão gráfico: cup and handle confirma na quebra do bordo', () => {
+  const cup = [];
+  for (let i = 0; i < 40; i++) {
+    const x = i / 39;
+    cup.push(110 - 12 * Math.sin(Math.PI * Math.min(1, x * 1.05)) ** 1.2);
+  }
+  cup.push(108.5, 107.8, 108.4, 111.5);
+  const base = Array.from({ length: 30 }, () => 110);
+  const cs = series([...base, ...cup]).map((c) =>
+    ({ ...c, h: Math.max(c.o, c.c) + 0.1, l: Math.min(c.o, c.c) - 0.1 }));
+  const r = detectChartPattern(cs, 2);
+  assert.equal(r.direction, 'bullish', JSON.stringify(r));
+});
+
+test('analyze expõe padrão gráfico e objetivo medido sem mudar TP 1:1/1:2/1:3', () => {
+  const closes = Array.from({ length: 180 },
+    (_, i) => 100 + i * 0.25 + Math.sin(i / 5) * 1.5);
+  const s = analyze('BTCUSD', '30m', series(closes));
+  assert.ok('chartPattern' in s.indicators);
+  assert.ok('chartPatternMeasuredTarget' in s.indicators);
+  const risk = Math.abs(s.entry - s.stopLoss);
+  assert.ok(Math.abs(Math.abs(s.takeProfit1 - s.entry) - risk) < 0.2);
+  assert.ok(Math.abs(Math.abs(s.takeProfit3 - s.entry) - 3 * risk) < 0.2);
+});
+
+import { detectRsiDivergence, detectBasePattern } from './indicators.js';
+
+test('tasuki gap só com gap real, separating lines, inside bar/fakey, tri-star, mat hold, three outside, desaceleração', () => {
+  const tasukiUp = detectCandlePattern([...upBase,
+    C(100, 103.2, 99.8, 103), C(104, 106.2, 103.8, 106),
+    C(105, 105.2, 103.3, 103.5)], { atr: 2, support: 90, resistance: 120 });
+  assert.equal(tasukiUp.pattern, 'bullish upside tasuki gap');
+  const tasukiDown = detectCandlePattern([...downBase,
+    C(100, 100.2, 96.8, 97), C(96, 96.2, 93.8, 94),
+    C(95, 96.7, 94.8, 96.5)], { atr: 2, support: 80, resistance: 110 });
+  assert.equal(tasukiDown.pattern, 'bearish downside tasuki gap');
+  // Sem gap real entre extremos não se inventa tasuki.
+  const tasukiNoGap = detectCandlePattern([...upBase,
+    C(100, 103.2, 99.8, 103), C(103.5, 106.2, 103.1, 106),
+    C(105, 105.2, 103.3, 103.5)], { atr: 2, support: 90, resistance: 120 });
+  assert.notEqual(tasukiNoGap.pattern, 'bullish upside tasuki gap');
+  const sepBull = detectCandlePattern([...upBase,
+    C(100, 100.5, 97, 97.5), C(100, 103.5, 99.8, 103)],
+    { atr: 2, support: 90, resistance: 120 });
+  assert.equal(sepBull.pattern, 'bullish separating lines');
+  const sepBear = detectCandlePattern([...downBase,
+    C(100, 103, 99.5, 102.5), C(100, 100.2, 96.5, 97)],
+    { atr: 2, support: 80, resistance: 110 });
+  assert.equal(sepBear.pattern, 'bearish separating lines');
+  const insideBull = detectCandlePattern([...upBase,
+    C(100, 106, 99, 104), C(101, 105, 100, 104.5),
+    C(104.5, 107.5, 104.2, 107)], { atr: 2, support: 90, resistance: 120 });
+  assert.equal(insideBull.pattern, 'bullish inside bar breakout');
+  const insideBear = detectCandlePattern([...downBase,
+    C(100, 101, 94, 96), C(99, 100, 95, 95.5),
+    C(95.5, 95.8, 92.5, 93)], { atr: 2, support: 80, resistance: 110 });
+  assert.equal(insideBear.pattern, 'bearish inside bar breakout');
+  const fakeyBear = detectCandlePattern([...upBase,
+    C(100, 106, 99, 104), C(101, 105, 100, 104.5),
+    C(104.5, 106.5, 99.5, 99.8)], ctxBear);
+  assert.equal(fakeyBear.pattern, 'bearish fakey');
+  const fakeyBull = detectCandlePattern([...downBase,
+    C(100, 101, 94, 96), C(99, 100, 95, 95.5),
+    C(95.5, 100.5, 93.5, 100.2)], ctxBull);
+  assert.equal(fakeyBull.pattern, 'bullish fakey');
+  const triBull = detectCandlePattern([...downBase,
+    C(96, 97, 95, 96.05), C(94.5, 95.5, 93.5, 94.55),
+    C(96, 97, 95, 95.95)], ctxBull);
+  assert.equal(triBull.pattern, 'bullish tri-star');
+  assert.equal(triBull.strength, 'moderate'); // sem confirmação não veta
+  const triBear = detectCandlePattern([...upBase,
+    C(104, 105, 103, 103.95), C(105.5, 106.5, 104.5, 105.45),
+    C(104, 105, 103, 104.05)], ctxBear);
+  assert.equal(triBear.pattern, 'bearish tri-star');
+  assert.equal(triBear.strength, 'moderate');
+  const matBull = detectCandlePattern([...upBase,
+    C(100, 106, 99.8, 105.5), C(107, 107.5, 106, 106.5),
+    C(106.5, 107, 105.8, 106), C(106, 106.5, 105.7, 105.9),
+    C(106, 109, 105.8, 108.5)], { atr: 2, support: 90, resistance: 120 });
+  assert.equal(matBull.pattern, 'bullish mat hold');
+  const matBear = detectCandlePattern([...downBase,
+    C(100, 100.2, 94, 94.5), C(93, 94, 92.5, 93.5),
+    C(93.5, 94.2, 93, 94), C(94, 94.3, 93.5, 94.1),
+    C(94, 94.2, 91, 91.5)], { atr: 2, support: 80, resistance: 110 });
+  assert.equal(matBear.pattern, 'bearish mat hold');
+  const outsideUp = detectCandlePattern([...downBase,
+    C(100, 100.5, 96.5, 97), C(96.8, 101, 96.5, 100.5),
+    C(100.5, 103, 100.2, 102.5)], ctxBull);
+  assert.equal(outsideUp.pattern, 'bullish three outside up');
+  assert.equal(outsideUp.strength, 'strong');
+  const outsideDown = detectCandlePattern([...upBase,
+    C(100, 103.5, 99.5, 103), C(103.2, 103.5, 99, 99.5),
+    C(99.5, 99.8, 97, 97.5)], ctxBear);
+  assert.equal(outsideDown.pattern, 'bearish three outside down');
+  assert.equal(outsideDown.strength, 'strong');
+  const decelBear = detectCandlePattern([...upBase,
+    C(100, 104.5, 99.8, 104), C(104, 106, 103.8, 105.5),
+    C(105.5, 106.8, 105, 105.2)], ctxBear);
+  assert.equal(decelBear.pattern, 'bearish 3-candle deceleration');
+  const decelBull = detectCandlePattern([...downBase,
+    C(100, 100.2, 95.5, 96), C(96, 96.2, 94, 94.5),
+    C(94.5, 95, 93.2, 94.8)], ctxBull);
+  assert.equal(decelBull.pattern, 'bullish 3-candle deceleration');
+  // Dragonfly/gravestone já existentes continuam moderados contextuais.
+  assert.equal(detectCandlePattern([...downBase, C(100, 100.2, 94, 100.1)],
+    ctxBull).pattern, 'dragonfly doji');
+  assert.equal(detectCandlePattern([...upBase,
+    C(100, 105.5, 99.5, 105), C(105, 111, 104.8, 104.9)],
+    ctxBear).pattern, 'gravestone doji');
+});
+
+test('divergência RSI regular e escondida, simétrica, sem inventar com RSI igual', () => {
+  const path = (points, step = 8) => {
+    const closes = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      for (let j = 0; j < step; j++) {
+        closes.push(points[i] + (points[i + 1] - points[i]) * j / step);
+      }
+    }
+    closes.push(points.at(-1));
+    return closes.map((c) => C(c, c + 0.3, c - 0.3, c));
+  };
+  const withRsi = (cs, marks) => {
+    const rsi = new Array(cs.length).fill(50);
+    for (const [i, v] of marks) rsi[i] = v;
+    return detectRsiDivergence(cs, rsi);
+  };
+  const regBear = withRsi(path([90, 100, 94, 104, 98, 102]), [[8, 75], [24, 62]]);
+  assert.equal(regBear.type, 'regular'); assert.equal(regBear.direction, 'bearish');
+  const regBull = withRsi(path([110, 100, 106, 96, 102, 98]), [[8, 25], [24, 38]]);
+  assert.equal(regBull.type, 'regular'); assert.equal(regBull.direction, 'bullish');
+  const hidBull = withRsi(path([110, 100, 106, 102, 108, 104]), [[8, 40], [24, 28]]);
+  assert.equal(hidBull.type, 'hidden'); assert.equal(hidBull.direction, 'bullish');
+  const hidBear = withRsi(path([90, 100, 94, 98, 92, 96]), [[8, 60], [24, 72]]);
+  assert.equal(hidBear.type, 'hidden'); assert.equal(hidBear.direction, 'bearish');
+  const none = withRsi(path([90, 100, 94, 104, 98, 102]), [[8, 70], [24, 69]]);
+  assert.equal(none.direction, null); // diferença < 3 pontos é ruído
+});
+
+test('bases só confirmadas por rompimento do pivot: flat/square/ascending/saucer/high tight/3 tight/short stroke', () => {
+  const ser = (closes, w = 0.3) => closes.map((c) => C(c - 0.1, c + w, c - w, c));
+  const adv = Array.from({ length: 16 }, (_, i) => 80 + i * 1.4);
+  const flat = detectBasePattern([...ser(adv),
+    ...ser([100.5, 100.8, 100.4, 100.9, 100.5, 100.8, 100.4, 100.9,
+            100.6, 100.9, 100.4, 100.8]),
+    C(100.8, 103.5, 100.6, 103)], 2);
+  assert.equal(flat.pattern, 'flat-base', JSON.stringify(flat));
+  const square = detectBasePattern([...ser(adv),
+    ...ser([101, 98.5, 101, 98.6, 100.9, 98.5, 101, 98.7, 100.8, 98.6,
+            100.9, 100.7], 0.4),
+    C(100.8, 103.5, 100.6, 103)], 2);
+  assert.equal(square.pattern, 'square-box-base', JSON.stringify(square));
+  const ascending = detectBasePattern([...ser(adv),
+    ...ser([98, 97, 98.5, 97.5, 99, 99, 98.2, 99.8, 98.8, 100.2,
+            100.5, 99.8, 101, 100.4, 101.2], 0.4),
+    C(101.3, 104, 101.1, 103.8)], 2);
+  assert.equal(ascending.pattern, 'ascending-base', JSON.stringify(ascending));
+  const saucer = detectBasePattern([...ser(adv),
+    ...ser([101, 100, 99, 98, 97.2, 96.8, 96.6, 96.8, 97.2, 97.8, 98.5,
+            99.2, 99.9, 100.5, 100.9, 101.4, 100.8, 101.3]),
+    C(101.5, 104, 101.3, 103.8)], 2);
+  assert.equal(saucer.pattern, 'saucer-base', JSON.stringify(saucer));
+  const adv2 = Array.from({ length: 13 }, (_, i) => 70 + i * 2.7);
+  const htf = detectBasePattern([...ser(adv2),
+    ...ser([101.5, 100.8, 101.8, 101, 101.6, 101.2]),
+    C(101.4, 104.5, 101.2, 104)], 2);
+  assert.equal(htf.pattern, 'high-tight-flag', JSON.stringify(htf));
+  const tight = detectBasePattern([...ser(adv),
+    ...ser([101, 101.05, 100.98]), C(101, 103.5, 100.9, 103)], 2);
+  assert.equal(tight.pattern, 'three-tight-closes', JSON.stringify(tight));
+  const shortStroke = detectBasePattern([...ser(adv),
+    C(101, 102, 100.8, 101.8), C(101.5, 101.7, 101, 101.2),
+    C(101.2, 101.6, 100.9, 101.4), C(101.5, 104, 101.3, 103.8)], 2);
+  assert.equal(shortStroke.pattern, 'short-stroke', JSON.stringify(shortStroke));
+  for (const b of [flat, square, ascending, saucer, htf, tight, shortStroke]) {
+    assert.equal(b.confirmed, true);
+    assert.equal(b.direction, 'bullish');
+    assert.ok(b.measuredTarget > b.pivot);
+  }
+  // Base em formação, sem rompimento do pivot: null, não se inventa.
+  const forming = detectBasePattern([...ser(adv),
+    ...ser([100.5, 100.8, 100.4, 100.9, 100.5, 100.8, 100.4, 100.9,
+            100.6, 100.9, 100.4, 100.8]),
+    C(100.8, 101.2, 100.6, 101)], 2);
+  assert.equal(forming.pattern, null);
+});
+
+test('analyze expõe divergência/base sem mudar TP 1:1/1:2/1:3', () => {
+  const closes = Array.from({ length: 180 },
+    (_, i) => 100 + i * 0.25 + Math.sin(i / 5) * 1.5);
+  const s = analyze('BTCUSD', '30m', series(closes));
+  assert.ok('divergenceType' in s.indicators);
+  assert.ok('basePattern' in s.indicators);
+  const risk = Math.abs(s.entry - s.stopLoss);
+  assert.ok(Math.abs(Math.abs(s.takeProfit3 - s.entry) - 3 * risk) < 0.2);
 });

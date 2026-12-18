@@ -236,6 +236,8 @@ export function greenFlagsFor(signal) {
   const htfTrend = Boolean(htf && !htf.unavailable && htf.trend === favorWord);
   const strongCandle = (ind.patternDirection === favorWord &&
                         ind.patternStrength === 'strong') ||
+    (ind.chartPatternDirection === favorWord && ind.chartPatternConfirmed) ||
+    (ind.basePatternDirection === favorWord && ind.basePatternConfirmed) ||
     strongBreakoutFavor || ind.rejectionDirection === favorWord ||
     ind.retestDirection === favorWord || ind.volumeConfirmation === favorWord;
   const flags = [
@@ -356,7 +358,9 @@ export function assessVipMoment(signal) {
   const retestFavor = ind.retestDirection === favorWord;
   const rejectionFavor = ind.rejectionDirection === favorWord;
   const zoneFavor = ind.zoneFavor === favorWord;
-  const structureFavor = strongBreakoutFavor || retestFavor || rejectionFavor ||
+  const chartFavor = ind.chartPatternDirection === favorWord && ind.chartPatternConfirmed;
+  const baseFavor = ind.basePatternDirection === favorWord && ind.basePatternConfirmed;
+  const structureFavor = strongBreakoutFavor || retestFavor || rejectionFavor || chartFavor || baseFavor ||
     zoneFavor || ind.breakoutValid === true ||
     (buy && (structureWord === 'bullish' || ind.bos === 'bullish' ||
              ind.choch === 'bullish' || /^Bullish\b/.test(String(ind.structure || '')) ||
@@ -396,6 +400,18 @@ export function assessVipMoment(signal) {
   if (patternStrong &&
       ((buy && pattern?.startsWith('bearish')) || (sell && pattern?.startsWith('bullish')))) {
     reasons.push(`padrão forte contra a direção (${pattern}) — retido`);
+  }
+  // Padrão gráfico CONFIRMADO contra a direção (quebra da neckline/
+  // linha no fecho) retém; em formação nunca conta — não antecipar.
+  if (ind.chartPatternConfirmed && ind.chartPatternDirection &&
+      ind.chartPatternDirection !== favorWord) {
+    reasons.push(`padrão gráfico confirmado contra a direção (${ind.chartPatternLabel || ind.chartPattern}) — retido`);
+  }
+  // Base de continuação confirmada por rompimento do pivot contra a
+  // direção retém; base em formação nunca conta.
+  if (ind.basePatternConfirmed && ind.basePatternDirection &&
+      ind.basePatternDirection !== favorWord) {
+    reasons.push(`base confirmada contra a direção (${ind.basePatternLabel || ind.basePattern}) — retido`);
   }
   // Reteste confirmado ou rejeição S/R contra a direção: estrutura
   // fresca contra a entrada — retém (simétrico compra/venda).
@@ -557,6 +573,21 @@ export function formatVipSignal(signal, slot) {
       (ind.pattern && ind.patternStrength
         ? ` (${ind.patternStrength === 'strong' ? 'forte' : 'moderado'})` : '')
     : '';
+  const chartLine = ind.chartPattern
+    ? `📐 Padrão gráfico: <b>${esc(ind.chartPatternLabel || ind.chartPattern)}</b> confirmado` +
+      (ind.chartPatternRetest ? ' (quebra + reteste da neckline)' : ' (quebra da neckline/linha)') +
+      (ind.chartPatternMeasuredTarget
+        ? ` · objetivo medido ${esc(ind.chartPatternMeasuredTarget)} (só referência de espaço, TPs mantêm 1:1/1:2/1:3)` : '')
+    : '';
+  const baseLine = ind.basePattern
+    ? `🧱 Base: <b>${esc(ind.basePatternLabel || ind.basePattern)}</b> confirmada (rompimento do pivot no fecho)` +
+      (ind.basePatternMeasuredTarget
+        ? ` · objetivo medido ${esc(ind.basePatternMeasuredTarget)} (só referência de espaço, TPs mantêm 1:1/1:2/1:3)` : '')
+    : '';
+  const divergenceLine = ind.divergenceLabel
+    ? `📉 <b>${esc(ind.divergenceLabel)}</b>` +
+      (ind.divergenceContext?.length ? ` (${esc(ind.divergenceContext.join('; '))})` : '')
+    : '';
   const gf = greenFlagsFor(signal);
   const greenFlagsLine = `🟢 Green flags: <b>${gf.count}/3</b> — ` +
     gf.flags.map((f) => `${f.ok ? '✅' : '⬜'} ${esc(f.label)}`).join(' · ');
@@ -586,6 +617,9 @@ export function formatVipSignal(signal, slot) {
     '💎 VIP entrada cedo: até 10 a decorrer quando o mercado der — sem garantia de quantidade, TP3 nem de lucro.',
     htfLine,
     breakoutLine,
+    chartLine,
+    baseLine,
+    divergenceLine,
     greenFlagsLine,
     triggerLine,
     zoneLine,
