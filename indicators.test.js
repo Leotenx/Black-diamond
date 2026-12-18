@@ -246,6 +246,115 @@ test('top gatilhos com contexto/confirmação: engolfo, martelo, invertido, cade
   assert.equal(marubozuBear.pattern, 'bearish marubozu');
 });
 
+test('harami, pinça/tweezer, spinning top e subtipos de doji com contexto', () => {
+  const haramiBull = detectCandlePattern([...downBase,
+    C(100, 100.5, 94, 95), C(96, 97.2, 95.8, 97)], ctxBull);
+  assert.equal(haramiBull.pattern, 'bullish harami');
+  assert.equal(haramiBull.strength, 'moderate'); // sem confirmação não veta
+  const haramiBear = detectCandlePattern([...upBase,
+    C(100, 106, 99.5, 105), C(104, 104.2, 102.8, 103)], ctxBear);
+  assert.equal(haramiBear.pattern, 'bearish harami');
+  assert.equal(haramiBear.strength, 'moderate');
+  const tweezerTop = detectCandlePattern([...upBase,
+    C(100, 106, 99.5, 105), C(105, 106.05, 102.5, 103)], ctxBear);
+  assert.equal(tweezerTop.pattern, 'bearish tweezer top');
+  const tweezerBottom = detectCandlePattern([...downBase,
+    C(100, 100.5, 94, 95), C(95, 97.5, 93.95, 97)], ctxBull);
+  assert.equal(tweezerBottom.pattern, 'bullish tweezer bottom');
+  const spinning = detectCandlePattern([...upBase, C(100, 102, 98, 100.4)],
+    { atr: 2, support: 80, resistance: 120 });
+  assert.equal(spinning.pattern, 'spinning top');
+  assert.equal(spinning.direction, null);
+  assert.equal(spinning.strength, 'moderate');
+  const dragonfly = detectCandlePattern([...downBase, C(100, 100.2, 94, 100.1)], ctxBull);
+  assert.equal(dragonfly.pattern, 'dragonfly doji');
+  assert.equal(dragonfly.direction, 'bullish');
+  assert.equal(dragonfly.strength, 'moderate');
+  const gravestone = detectCandlePattern([...upBase,
+    C(100, 105.5, 99.5, 105), C(105, 111, 104.8, 104.9)], ctxBear);
+  assert.equal(gravestone.pattern, 'gravestone doji');
+  assert.equal(gravestone.direction, 'bearish');
+  assert.equal(gravestone.strength, 'moderate');
+  const longLegged = detectCandlePattern([...upBase, C(100, 103, 97, 100.1)],
+    { atr: 2, support: 80, resistance: 120 });
+  assert.equal(longLegged.pattern, 'long-legged doji');
+  assert.equal(longLegged.direction, null);
+});
+
+test('kicker/windows com gap real, hikkake, J-hook, doji star, three inside/strike', () => {
+  const kickerBull = detectCandlePattern([...downBase,
+    C(100, 100.5, 94, 95), C(101, 106, 100.8, 105.5)], ctxBull);
+  assert.equal(kickerBull.pattern, 'bullish kicker');
+  const kickerBear = detectCandlePattern([...upBase,
+    C(100, 106, 99.5, 105), C(99, 99.2, 94, 94.5)], ctxBear);
+  assert.equal(kickerBear.pattern, 'bearish kicker');
+  // Sem gap real entre corpos não se inventa kicker.
+  const kickerNoGap = detectCandlePattern([...downBase,
+    C(100, 100.5, 94, 95), C(99, 106, 98.8, 105.5)], ctxBull);
+  assert.notEqual(kickerNoGap.pattern, 'bullish kicker');
+  const risingWindow = detectCandlePattern([...upBase,
+    C(100, 103, 99.5, 102.5), C(103.5, 106, 103.3, 105.5)],
+    { atr: 2, support: 90, resistance: 120, structuralBreakout: 'bullish' });
+  assert.equal(risingWindow.pattern, 'bullish rising window');
+  const fallingWindow = detectCandlePattern([...downBase,
+    C(100, 100.5, 97, 97.5), C(96.5, 96.7, 94, 94.5)],
+    { atr: 2, support: 80, resistance: 110, structuralBreakout: 'bearish' });
+  assert.equal(fallingWindow.pattern, 'bearish falling window');
+  // Sem gap real entre extremos não há window.
+  const windowNoGap = detectCandlePattern([...upBase,
+    C(100, 103, 99.5, 102.5), C(102.8, 106, 102.5, 105.5)],
+    { atr: 2, support: 90, resistance: 120, structuralBreakout: 'bullish' });
+  assert.notEqual(windowNoGap.pattern, 'bullish rising window');
+  const morningDoji = detectCandlePattern([...downBase,
+    C(100, 100.5, 94, 94.5), C(95, 95.6, 94.4, 95.05),
+    C(95.1, 99, 94.8, 98.5)], ctxBull);
+  assert.equal(morningDoji.pattern, 'bullish morning doji star');
+  const eveningDoji = detectCandlePattern([...upBase,
+    C(100, 106, 99.5, 105.5), C(105, 105.6, 104.4, 104.95),
+    C(104.9, 105.2, 101, 101.5)], ctxBear);
+  assert.equal(eveningDoji.pattern, 'bearish evening doji star');
+  const threeInsideUp = detectCandlePattern([...downBase,
+    C(100, 100.5, 94, 95), C(96, 97.2, 95.8, 97),
+    C(97, 99, 96.8, 98.5)], ctxBull);
+  assert.equal(threeInsideUp.pattern, 'bullish three inside up');
+  assert.equal(threeInsideUp.strength, 'strong');
+  const threeInsideDown = detectCandlePattern([...upBase,
+    C(100, 106, 99.5, 105), C(104, 104.2, 102.8, 103),
+    C(103, 103.2, 100.5, 101)], ctxBear);
+  assert.equal(threeInsideDown.pattern, 'bearish three inside down');
+  assert.equal(threeInsideDown.strength, 'strong');
+  const whiteStrike = detectCandlePattern([...upBase,
+    C(100, 103.2, 99.8, 103), C(101, 104.2, 100.8, 104),
+    C(102, 105.2, 101.8, 105), C(105.5, 105.7, 99.5, 99.8)], ctxBear);
+  assert.equal(whiteStrike.pattern, 'bearish three white strike');
+  const blackStrike = detectCandlePattern([...downBase,
+    C(100, 100.2, 96.8, 97), C(99, 99.2, 95.8, 96),
+    C(98, 98.2, 94.8, 95), C(94.5, 100.5, 94.3, 100.2)], ctxBull);
+  assert.equal(blackStrike.pattern, 'bullish three black strike');
+  const hikkakeBear = detectCandlePattern([...upBase,
+    C(100, 106, 99, 104), C(101, 105, 100, 104.5),
+    C(104.5, 106.5, 103, 104), C(104, 104.2, 99.5, 99.8)], ctxBear);
+  assert.equal(hikkakeBear.pattern, 'bearish hikkake');
+  const hikkakeBull = detectCandlePattern([...downBase,
+    C(100, 101, 94, 96), C(99, 100, 95, 95.5),
+    C(95.5, 97, 93.5, 96), C(96, 100.5, 95.8, 100.2)], ctxBull);
+  assert.equal(hikkakeBull.pattern, 'bullish hikkake');
+  const flatUp = Array.from({ length: 8 },
+    (_, i) => C(94 + i * 0.5, 95 + i * 0.5, 93.5 + i * 0.5, 94.5 + i * 0.5));
+  const jHookBull = detectCandlePattern([...flatUp,
+    C(98, 102, 97.8, 101.5), C(101, 101.3, 98.8, 99.5),
+    C(99.6, 102.8, 99.4, 102.5)],
+    { atr: 2, support: 96, resistance: 120, structuralBreakout: 'bullish' });
+  assert.equal(jHookBull.pattern, 'bullish j-hook pullback breakout');
+  const flatDown = Array.from({ length: 8 },
+    (_, i) => C(106 - i * 0.5, 106.5 - i * 0.5, 105 - i * 0.5, 105.5 - i * 0.5));
+  const jHookBear = detectCandlePattern([...flatDown,
+    C(102, 102.2, 98, 98.5), C(99, 101.2, 98.7, 100.5),
+    C(100.4, 100.6, 97.2, 97.5)],
+    { atr: 2, support: 80, resistance: 104, structuralBreakout: 'bearish' });
+  assert.equal(jHookBear.pattern, 'bearish j-hook pullback breakout');
+});
+
 test('pullback + reteste confirmado, simétrico; sem reteste devolve null', () => {
   const flat = Array.from({ length: 20 }, () => C(99, 100, 98, 99));
   const bullRetest = detectRetest([...flat,

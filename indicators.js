@@ -353,14 +353,19 @@ export function classifyBreakoutCandle({ candle, previousClose = null, atr: atrV
 }
 
 // Padrões de vela com contexto/localização/confirmação — nunca isolados
-// (fotos do Leomonde: estrela da manhã/noite, três soldados/corvos, três
-// métodos, bebé abandonado, top 5 gatilhos e marubozu/martelo invertido).
+// (fotos do Leomonde: estrela da manhã/noite e doji star, três
+// soldados/corvos, três métodos, bebé abandonado, top 5 gatilhos,
+// marubozu/martelo invertido, harami/three inside, pinça/tweezer,
+// spinning top, subtipos de doji, kicker, hikkake, J-hook/pullback
+// breakout, rising/falling windows e three strike).
 // strength 'strong' só com contexto (movimento prévio contrário/a favor,
 // localização junto a suporte/resistência ou rompimento estrutural) E
 // confirmação no fecho da última vela fechada; sem isso é 'moderate'
-// (pontua pouco e não veta no VIP). Bebé abandonado exige gap REAL entre
-// corpos — sem gap nas velas, não se inventa o padrão. Marubozu só conta
-// em rompimento estrutural (fecho além de Donchian/swing na direção).
+// (pontua pouco e não veta no VIP). Spinning top e doji libélula/lápide/
+// pernas longas são alertas contextuais moderados, sem veto isolado.
+// Bebé abandonado exige gap REAL entre corpos — sem gap nas velas, não
+// se inventa o padrão. Marubozu só conta em rompimento estrutural
+// (fecho além de Donchian/swing na direção).
 export function detectCandlePattern(candles, context = {}) {
   const none = { pattern: null, direction: null, strength: null, context: [] };
   if (!Array.isArray(candles) || candles.length < 2) return none;
@@ -394,6 +399,60 @@ export function detectCandlePattern(candles, context = {}) {
   const ctxBear = [priorUp && 'após subida', nearResistance && 'junto à resistência',
                    structural === 'bearish' && 'rompimento estrutural para baixo'];
   const hasCtxBull = ctxBull.some(Boolean), hasCtxBear = ctxBear.some(Boolean);
+  // Contexto de continuação (windows/J-hook): tendência prévia na
+  // direção, localização favorável ou rompimento estrutural alinhado.
+  const ctxBullContinuation = [priorUp && 'após subida',
+    nearSupport && 'junto ao suporte',
+    structural === 'bullish' && 'rompimento estrutural para cima'];
+  const ctxBearContinuation = [priorDown && 'após queda',
+    nearResistance && 'junto à resistência',
+    structural === 'bearish' && 'rompimento estrutural para baixo'];
+  const hasCtxBullContinuation = ctxBullContinuation.some(Boolean);
+  const hasCtxBearContinuation = ctxBearContinuation.some(Boolean);
+
+  // Padrões de 4 velas primeiro, para não serem capturados por uma
+  // leitura parcial das últimas 3 velas.
+  if (cs.length >= 4) {
+    const [c1, c2, c3, c4] = cs.slice(-4);
+    // Three white strike (baixa): três velas brancas ascendentes e uma
+    // vela negra que abre no topo e fecha abaixo da abertura da 1ª.
+    // Simétrico: three black strike (alta).
+    if ([c1, c2, c3].every((c) => bull(c) && bodyRatio(c) >= 0.4) &&
+        c2.c > c1.c && c3.c > c2.c && bear(c4) &&
+        c4.o >= c3.c && c4.c <= c1.o && body(c4) >= body(c3) &&
+        (priorUp || nearResistance)) {
+      return make('bearish three white strike', 'bearish',
+                  bodyRatio(c4) >= 0.5 && closePos(c4) <= 0.25,
+                  [...ctxBear, 'três brancas anuladas pela vela negra final']);
+    }
+    if ([c1, c2, c3].every((c) => bear(c) && bodyRatio(c) >= 0.4) &&
+        c2.c < c1.c && c3.c < c2.c && bull(c4) &&
+        c4.o <= c3.c && c4.c >= c1.o && body(c4) >= body(c3) &&
+        (priorDown || nearSupport)) {
+      return make('bullish three black strike', 'bullish',
+                  bodyRatio(c4) >= 0.5 && closePos(c4) >= 0.75,
+                  [...ctxBull, 'três negras anuladas pela vela branca final']);
+    }
+    // Hikkake: inside bar, falso rompimento para um lado e confirmação
+    // de reversão para o lado oposto fechando além do extremo contrário
+    // da inside bar. Sem falso rompimento + confirmação, não conta.
+    const insideBar = c2.h < c1.h && c2.l > c1.l &&
+      range(c2) < range(c1);
+    if (insideBar && c3.h > c2.h && bear(c4) && c4.c < c2.l &&
+        (priorUp || nearResistance)) {
+      return make('bearish hikkake', 'bearish',
+                  bodyRatio(c4) >= 0.45 && c4.c < c1.l,
+                  [...ctxBear, 'falso rompimento para cima da inside bar',
+                   'confirmação vendedora abaixo do mínimo da inside bar']);
+    }
+    if (insideBar && c3.l < c2.l && bull(c4) && c4.c > c2.h &&
+        (priorDown || nearSupport)) {
+      return make('bullish hikkake', 'bullish',
+                  bodyRatio(c4) >= 0.45 && c4.c > c1.h,
+                  [...ctxBull, 'falso rompimento para baixo da inside bar',
+                   'confirmação compradora acima do máximo da inside bar']);
+    }
+  }
 
   if (cs.length >= 3) {
     const [c1, c2, c3] = cs.slice(-3);
@@ -411,6 +470,21 @@ export function detectCandlePattern(candles, context = {}) {
         Math.max(c3.o, c3.c) < Math.min(c2.o, c2.c) && c3.c < mid1) {
       return make('bearish abandoned baby', 'bearish', hasCtxBear || c3.c < c1.o,
                   [...ctxBear, 'gap real dos dois lados do doji']);
+    }
+    // Morning/evening doji star: estrela com a vela do meio doji.
+    // Bebé abandonado acima continua a ter prioridade quando há gap
+    // real dos dois lados; sem isso, não se duplica a estrela genérica.
+    if (bear(c1) && bodyRatio(c1) >= 0.45 && doji2 &&
+        bull(c3) && c3.c > mid1 && body(c3) >= 0.45 * body(c1) &&
+        hasCtxBull) {
+      return make('bullish morning doji star', 'bullish', true,
+                  [...ctxBull, 'doji no meio e fecho acima do meio da 1ª vela']);
+    }
+    if (bull(c1) && bodyRatio(c1) >= 0.45 && doji2 &&
+        bear(c3) && c3.c < mid1 && body(c3) >= 0.45 * body(c1) &&
+        hasCtxBear) {
+      return make('bearish evening doji star', 'bearish', true,
+                  [...ctxBear, 'doji no meio e fecho abaixo do meio da 1ª vela']);
     }
     // Estrela da manhã/noite.
     if (bear(c1) && bodyRatio(c1) >= 0.45 && body(c2) <= 0.35 * body(c1) &&
@@ -440,6 +514,30 @@ export function detectCandlePattern(candles, context = {}) {
                   structural === 'bearish' || priorDown || nearResistance,
                   [...ctxBear, priorDown && 'continuação de baixa']);
     }
+    // Three inside up/down = harami confirmado pela vela seguinte:
+    // corpo pequeno dentro do corpo grande anterior + fecho de
+    // confirmação além do meio desse corpo. É o mesmo evento do harami
+    // confirmado, por isso tem este nome e não se duplica. Sem a vela
+    // seguinte, o harami isolado é só moderado (ver abaixo).
+    const tol = 0.02 * scale;
+    if (bear(c1) && bodyRatio(c1) >= 0.45 && bull(c2) &&
+        body(c2) <= 0.5 * body(c1) &&
+        Math.min(c2.o, c2.c) >= c1.c - tol &&
+        Math.max(c2.o, c2.c) <= c1.o + tol &&
+        bull(c3) && c3.c > mid1 && c3.c > Math.max(c2.o, c2.c) &&
+        (priorDown || nearSupport)) {
+      return make('bullish three inside up', 'bullish', true,
+                  [...ctxBull, 'harami confirmado pela vela seguinte compradora']);
+    }
+    if (bull(c1) && bodyRatio(c1) >= 0.45 && bear(c2) &&
+        body(c2) <= 0.5 * body(c1) &&
+        Math.min(c2.o, c2.c) >= c1.o - tol &&
+        Math.max(c2.o, c2.c) <= c1.c + tol &&
+        bear(c3) && c3.c < mid1 && c3.c < Math.min(c2.o, c2.c) &&
+        (priorUp || nearResistance)) {
+      return make('bearish three inside down', 'bearish', true,
+                  [...ctxBear, 'harami confirmado pela vela seguinte vendedora']);
+    }
   }
   if (cs.length >= 5) {
     const [c1, c2, c3, c4, c5] = cs.slice(-5);
@@ -461,6 +559,94 @@ export function detectCandlePattern(candles, context = {}) {
                   structural === 'bearish' || priorDown,
                   ['pausa dentro da vela de impulso', 'fecho abaixo do impulso']);
     }
+  }
+  // J-hook / pullback breakout: rompimento fechado de um nível, pullback
+  // que testa sem fechar de volta para dentro e última vela a fazer o
+  // gancho de volta na direção, acima/abaixo do extremo do pullback.
+  // A sequência é o contexto; forte exige ainda tendência/rompimento
+  // estrutural alinhado ou fecho além do extremo da vela de rompimento.
+  for (let i = cs.length - 3; i >= Math.max(3, cs.length - 5); i--) {
+    const breakoutCandle = cs[i];
+    const pullback = cs.slice(i + 1, -1);
+    if (!pullback.length || pullback.length > 3) continue;
+    const before = cs.slice(Math.max(0, i - 10), i);
+    if (before.length < 3) continue;
+    const levelUp = Math.max(...before.map((c) => c.h));
+    if (bull(breakoutCandle) && bodyRatio(breakoutCandle) >= 0.45 &&
+        breakoutCandle.c > levelUp + 0.08 * scale &&
+        pullback.every((c) => c.c > levelUp - 0.08 * scale) &&
+        pullback.some((c) => c.l <= levelUp + 0.35 * scale ||
+                             c.l < breakoutCandle.c - 0.25 * scale) &&
+        pullback.some((c) => bear(c) ||
+                             c.c < breakoutCandle.c - 0.25 * scale) &&
+        bull(last) && closePos(last) >= 0.55 &&
+        last.c > Math.max(...pullback.map((c) => c.h)) &&
+        last.c > levelUp && hasCtxBullContinuation) {
+      return make('bullish j-hook pullback breakout', 'bullish',
+                  structural === 'bullish' || last.c > breakoutCandle.h,
+                  [...ctxBullContinuation,
+                   'rompimento, pullback a segurar o nível e gancho comprador']);
+    }
+    const levelDown = Math.min(...before.map((c) => c.l));
+    if (bear(breakoutCandle) && bodyRatio(breakoutCandle) >= 0.45 &&
+        breakoutCandle.c < levelDown - 0.08 * scale &&
+        pullback.every((c) => c.c < levelDown + 0.08 * scale) &&
+        pullback.some((c) => c.h >= levelDown - 0.35 * scale ||
+                             c.h > breakoutCandle.c + 0.25 * scale) &&
+        pullback.some((c) => bull(c) ||
+                             c.c > breakoutCandle.c + 0.25 * scale) &&
+        bear(last) && closePos(last) <= 0.45 &&
+        last.c < Math.min(...pullback.map((c) => c.l)) &&
+        last.c < levelDown && hasCtxBearContinuation) {
+      return make('bearish j-hook pullback breakout', 'bearish',
+                  structural === 'bearish' || last.c < breakoutCandle.l,
+                  [...ctxBearContinuation,
+                   'rompimento, pullback a segurar o nível e gancho vendedor']);
+    }
+  }
+
+  // Kicker de alta/baixa: reversão brusca com gap REAL entre corpos —
+  // a 2ª vela abre além da abertura da 1ª, sem sobreposição de corpos,
+  // e fecha com corpo dominante além do extremo anterior. Sem gap real
+  // ou sem contexto de reversão/localização, não se inventa kicker.
+  if (bear(prev) && bodyRatio(prev) >= 0.45 && bull(last) &&
+      bodyRatio(last) >= 0.55 && last.o > prev.o + 0.05 * scale &&
+      last.c > prev.h && body(last) >= 0.8 * body(prev) && hasCtxBull) {
+    return make('bullish kicker', 'bullish',
+                closePos(last) >= 0.75 && last.o - prev.o >= 0.15 * scale,
+                [...ctxBull, 'gap real entre corpos e fecho acima do máximo anterior']);
+  }
+  if (bull(prev) && bodyRatio(prev) >= 0.45 && bear(last) &&
+      bodyRatio(last) >= 0.55 && last.o < prev.o - 0.05 * scale &&
+      last.c < prev.l && body(last) >= 0.8 * body(prev) && hasCtxBear) {
+    return make('bearish kicker', 'bearish',
+                closePos(last) <= 0.25 && prev.o - last.o >= 0.15 * scale,
+                [...ctxBear, 'gap real entre corpos e fecho abaixo do mínimo anterior']);
+  }
+  // Rising/falling window: gap REAL entre extremos (mínimo acima do
+  // máximo anterior, ou máximo abaixo do mínimo anterior) que fica por
+  // preencher no fecho. Continuação só com tendência/estrutura alinhada.
+  const shootingRejection = upper(last) / range(last) > 0.55 &&
+    closePos(last) <= 0.5 && (priorUp || nearResistance);
+  const hammerRejection = lower(last) / range(last) > 0.55 &&
+    closePos(last) >= 0.5 && (priorDown || nearSupport);
+  if (last.l > prev.h + 0.02 * scale && last.c > prev.h &&
+      !shootingRejection && hasCtxBullContinuation) {
+    return make('bullish rising window', 'bullish',
+                (priorUp && structural === 'bullish') ||
+                (bull(last) && bodyRatio(last) >= 0.55 &&
+                 last.l - prev.h >= 0.1 * scale),
+                [...ctxBullContinuation,
+                 'gap real para cima por preencher (rising window)']);
+  }
+  if (last.h < prev.l - 0.02 * scale && last.c < prev.l &&
+      !hammerRejection && hasCtxBearContinuation) {
+    return make('bearish falling window', 'bearish',
+                (priorDown && structural === 'bearish') ||
+                (bear(last) && bodyRatio(last) >= 0.55 &&
+                 prev.l - last.h >= 0.1 * scale),
+                [...ctxBearContinuation,
+                 'gap real para baixo por preencher (falling window)']);
   }
   // Marubozu: corpo quase sem pavios, SÓ em rompimento estrutural.
   if (bodyRatio(last) >= 0.9 && upper(last) / range(last) <= 0.06 &&
@@ -503,6 +689,64 @@ export function detectCandlePattern(candles, context = {}) {
                 hasCtxBull || last.o < prev.l,
                 [...ctxBull, 'fecho acima do meio do corpo vendedor anterior']);
   }
+  // Pinça/tweezer: dois máximos/mínimos praticamente iguais com
+  // rejeição na segunda vela. Forte só com movimento prévio E
+  // localização no nível; com um só contexto fica moderado.
+  const tweezerTol = Math.max(0.05 * scale,
+                              0.05 * Math.max(range(prev), range(last)));
+  if (Math.abs(prev.h - last.h) <= tweezerTol &&
+      (priorUp || nearResistance) &&
+      (bear(last) || closePos(last) <= 0.4) &&
+      upper(last) / range(last) >= 0.15) {
+    return make('bearish tweezer top', 'bearish',
+                priorUp && nearResistance && bear(last) &&
+                last.c < (prev.o + prev.c) / 2,
+                [...ctxBear, 'pinça de topo: máximos iguais com rejeição']);
+  }
+  if (Math.abs(prev.l - last.l) <= tweezerTol &&
+      (priorDown || nearSupport) &&
+      (bull(last) || closePos(last) >= 0.6) &&
+      lower(last) / range(last) >= 0.15) {
+    return make('bullish tweezer bottom', 'bullish',
+                priorDown && nearSupport && bull(last) &&
+                last.c > (prev.o + prev.c) / 2,
+                [...ctxBull, 'pinça de fundo: mínimos iguais com rejeição']);
+  }
+  // Subtipos de doji e spinning top: alertas contextuais moderados.
+  // Não são gatilho isolado nem veto novo; a direção só aparece quando
+  // localização/movimento prévio dão sentido à rejeição.
+  if (bodyRatio(last) < 0.1 && range(last) >= 0.35 * scale) {
+    if (bodyRatio(last) < 0.025 && lower(last) / range(last) >= 0.6 &&
+        upper(last) / range(last) <= 0.12 && closePos(last) >= 0.85) {
+      const contextual = priorDown || nearSupport;
+      return make('dragonfly doji', contextual ? 'bullish' : null, false,
+                  [...(contextual ? ctxBull : []),
+                   'doji libélula: rejeição de preços baixos, alerta contextual']);
+    }
+    if (bodyRatio(last) < 0.025 && upper(last) / range(last) >= 0.6 &&
+        lower(last) / range(last) <= 0.12 && closePos(last) <= 0.15) {
+      const contextual = priorUp || nearResistance;
+      return make('gravestone doji', contextual ? 'bearish' : null, false,
+                  [...(contextual ? ctxBear : []),
+                   'doji lápide: rejeição de preços altos, alerta contextual']);
+    }
+    if (upper(last) / range(last) >= 0.3 &&
+        lower(last) / range(last) >= 0.3) {
+      return make('long-legged doji', null, false,
+                  [nearSupport && 'junto ao suporte',
+                   nearResistance && 'junto à resistência',
+                   'doji de pernas longas: indecisão, alerta contextual']);
+    }
+  }
+  if (bodyRatio(last) >= 0.1 && bodyRatio(last) <= 0.3 &&
+      range(last) >= 0.35 * scale &&
+      upper(last) >= Math.max(body(last), 0.25 * range(last)) &&
+      lower(last) >= Math.max(body(last), 0.25 * range(last))) {
+    return make('spinning top', null, false,
+                [nearSupport && 'junto ao suporte',
+                 nearResistance && 'junto à resistência',
+                 'spinning top: indecisão, alerta contextual']);
+  }
   // Martelo SÓ confirmado pela vela seguinte: martelo na vela anterior
   // (após queda/junto ao suporte) + vela atual compradora a fechar acima
   // do corpo do martelo. Martelo na última vela, sem vela seguinte, é
@@ -542,6 +786,26 @@ export function detectCandlePattern(candles, context = {}) {
   if (longUpper && (priorUp || nearResistance) && closePos(last) <= 0.5) {
     return make('bearish shooting star', 'bearish', bear(last) || closePos(last) <= 0.35,
                 [...ctxBear, 'rejeição de preços altos com fecho na metade inferior']);
+  }
+  // Harami sem vela seguinte de confirmação: corpo pequeno dentro do
+  // corpo grande anterior, só com contexto contrário/localização e
+  // sempre moderado — pontua pouco e não veta isolado no VIP.
+  const haramiTol = 0.02 * scale;
+  if (bear(prev) && bodyRatio(prev) >= 0.45 && bull(last) &&
+      body(last) <= 0.5 * body(prev) &&
+      Math.min(last.o, last.c) >= prev.c - haramiTol &&
+      Math.max(last.o, last.c) <= prev.o + haramiTol &&
+      (priorDown || nearSupport)) {
+    return make('bullish harami', 'bullish', false,
+                [...ctxBull, 'harami à espera de confirmação da vela seguinte']);
+  }
+  if (bull(prev) && bodyRatio(prev) >= 0.45 && bear(last) &&
+      body(last) <= 0.5 * body(prev) &&
+      Math.min(last.o, last.c) >= prev.o - haramiTol &&
+      Math.max(last.o, last.c) <= prev.c + haramiTol &&
+      (priorUp || nearResistance)) {
+    return make('bearish harami', 'bearish', false,
+                [...ctxBear, 'harami à espera de confirmação da vela seguinte']);
   }
   if (lower(last) > body(last) * 2 && lower(last) / range(last) > 0.55) {
     return make('bullish pin bar', 'bullish', hasCtxBull && closePos(last) >= 0.5, ctxBull);
@@ -764,10 +1028,13 @@ export function analyze(asset, tf, cs, options = {}) {
     ? (price - nearestSupport) / a : null;
 
   // Padrão de vela com contexto/localização/confirmação (nunca isolado):
-  // estrela da manhã/noite, três soldados/corvos, três métodos, bebé
-  // abandonado (gap real), engolfo, martelo (só forte confirmado pela
-  // vela seguinte), martelo invertido, estrela cadente, enforcado, dark
-  // cloud/piercing e marubozu só em rompimento estrutural.
+  // estrela da manhã/noite e doji star, três soldados/corvos, três
+  // métodos, bebé abandonado (gap real), engolfo, harami/three inside,
+  // pinça/tweezer, martelo (só forte confirmado pela vela seguinte),
+  // martelo invertido, estrela cadente, enforcado, dark cloud/piercing,
+  // marubozu só em rompimento estrutural, kicker/windows só com gap
+  // real, hikkake, J-hook/pullback breakout, three strike e spinning
+  // top/subtipos de doji como alerta contextual.
   const structuralBreakout = (don.breakout === 'bullish' || bosBull) ? 'bullish'
     : (don.breakout === 'bearish' || bosBear) ? 'bearish' : null;
   const patternInfo = detectCandlePattern(closed, {
@@ -876,7 +1143,15 @@ export function analyze(asset, tf, cs, options = {}) {
         (patternInfo.context.length ? ` (${patternInfo.context.join('; ')})` : ''));
   }
   if (pattern === 'doji') reasons.push('Vela doji — indecisão');
-  if (retest) add(retest.direction === 'bullish' ? 6 : -6,
+  else if (patternInfo.pattern && !patternInfo.direction) {
+    reasons.push(`Alerta contextual: ${pattern}` +
+      (patternInfo.context.length ? ` (${patternInfo.context.join('; ')})` : ''));
+  }
+  // J-hook já pontua como padrão; não duplicar com os pontos do reteste
+  // quando é o mesmo pullback/reteste na mesma direção.
+  const jHookSameRetest = retest && pattern?.includes('j-hook') &&
+    patternInfo.direction === retest.direction;
+  if (retest && !jHookSameRetest) add(retest.direction === 'bullish' ? 6 : -6,
     `Pullback + reteste confirmado do nível ${retest.direction === 'bullish' ? 'rompido para cima' : 'rompido para baixo'} (${retest.level.toFixed(2)})`);
   if (rejection) add(rejection.direction === 'bullish' ? 6 : -6,
     `Rejeição ${rejection.direction === 'bullish' ? 'do suporte' : 'da resistência'} com vela de confirmação`);

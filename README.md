@@ -209,12 +209,17 @@ volume, níveis e estrutura.
   estrutura a favor; moderado/sem rompimento é neutro e não veta.
   Padrão forte contra a direção e doji de exaustão (preço esticado
   ≥1,5× ATR) também retêm. Padrões sempre com contexto/localização/
-  confirmação, nunca isolados: estrela da manhã/noite, três soldados
-  brancos/três corvos pretos, três métodos de alta/baixa, bebé
-  abandonado (só com gap real), engolfo, martelo (só forte confirmado
-  pela vela seguinte), martelo invertido, estrela cadente, enforcado,
-  dark cloud cover/piercing line e marubozu só em rompimento
-  estrutural. Gatilho de entrada por confirmação de rompimento ou
+  confirmação, nunca isolados: estrela da manhã/noite e morning/evening
+  doji star, três soldados brancos/três corvos pretos, três métodos de
+  alta/baixa, bebé abandonado (só com gap real), engolfo, harami
+  alta/baixa e three inside up/down (harami confirmado, sem duplicar),
+  pinça/tweezer de topo/fundo, martelo (só forte confirmado pela vela
+  seguinte), martelo invertido, estrela cadente, enforcado, dark cloud
+  cover/piercing line, marubozu só em rompimento estrutural, kicker
+  alta/baixa e rising/falling windows só com gap real, hikkake,
+  J-hook/pullback breakout e three white/black strike. Spinning
+  top e doji libélula/lápide/pernas longas são só alerta contextual
+  moderado, sem veto isolado nem fecho extra do filtro. Gatilho de entrada por confirmação de rompimento ou
   pullback + reteste do nível rompido quando existirem (sem os tornar
   obrigatórios); rompimento válido exige HH/HL ou LH/LL/BOS alinhado;
   zonas de demanda/oferta (base + impulso), rejeição de suporte/
