@@ -4,23 +4,24 @@ O que fica a funcionar:
 - **Canal público** Tenxinvestpublic continua só com FREE (o bot copiador, como já está).
 - **Canal privado BLACK DIAMOND VIP** recebe automaticamente **até 15 sinais
   VIP por dia no total** (XAU/USD e BTC/USD, com Entry, Stop Loss,
-  TP1/TP2/TP3 e razões técnicas), de hora a hora **24h**: o **BTC decorre
-  24h** (também à noite 23:00–07:00 e ao fim de semana) e o **ouro só das
-  08:00 às 22:00 em dias úteis** (fim de semana o ouro está fechado e
-  esses horários passam a BTC), **como no início**: abre na maioria
-  dos horários com sinal decente (confiança ≥ 58, |score| ≥ 15) e só
-  vetam travas de segurança — RSI extremo (compra 40–70, venda 30–60),
-  preço esticado, resistência/suporte colado, timeframe maior contra
-  forte, blackout USD, dados desatualizados e limites de exposição/
-  cooldown. EMA/checklist/confluência/estrutura e restantes
-  indicadores ficam no score e nas razões, sem vetar sozinhos. Sem
-  garantia de quantidade nem de resultado.
-- **Sem operações de 15m:** a rotação de timeframes passa a ser só
-  **30m**, 1h e 4h (de dia: 6× 30m, 5× 1h, 4× 4h; à noite o BTC:
-  5× 30m, 3× 1h, 1× 4h). Não muda a quantidade — são os mesmos
-  horários de hora a hora e o mesmo limite de até 15/dia, só muda o
-  gráfico de onde sai cada operação. O site também já não mostra
-  cartões 15m: só 30m, 1h e 4h de XAU/USD e BTC/USD.
+  TP1/TP2/TP3 e razões técnicas), tentativas de hora a hora **24h**
+  (nas janelas diurnas tenta os dois ativos): o **BTC decorre 24h**
+  (também à noite 23:00–07:00 e ao fim de semana) e o **ouro só das
+  08:00 às 22:00 em dias úteis** (com o ouro fechado só tenta BTC), **VIP entrada cedo**: tentativas nos dois ativos nas janelas
+  diurnas e até 10 operações a decorrer quando o mercado der
+  (até 15/dia é teto, não promessa). Só abre com
+  confiança ≥ 62, |score| ≥ 18, checklist pelo menos 3/6 a favor e
+  no máximo 2 contra, confluência 3/4 ou estrutura a favor, estrutura
+  não contra e travas de segurança — RSI de entrada cedo (compra 35–68, venda
+  32–65), preço esticado (>2,0× ATR da EMA21 retém), resistência/suporte colado, timeframe maior
+  contra, blackout USD, dados desatualizados e limites de exposição/
+  cooldown. Sem garantia de quantidade, TP3 nem resultado.
+- **Sem operações de 15m:** nas janelas diurnas tenta os dois ativos,
+  cada um com rotação própria só **30m**, 1h e 4h (ouro 30m→1h→4h,
+  BTC 1h→4h→30m); à noite só BTC (5× 30m, 3× 1h, 1× 4h). Não
+  duplica a mesma operação ativa ativo+timeframe+direção e o limite
+  continua até 15 publicados/dia (teto). O site mostra cartões 30m,
+  1h e 4h de XAU/USD e BTC/USD.
 - Cada operação VIP é acompanhada do início ao fim: quando o preço toca no
   **TP1, TP2 ou TP3**, o bot avisa no canal privado (**✅ TP1 atingido**, etc.,
   em resposta à mensagem da operação); se bater no **SL**, avisa também
@@ -131,17 +132,18 @@ Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
   duplica e nunca publica sinais inventados. Isto vale também para o BTC
   à noite: 24h é o horário do bot, mas com o site a dormir a noite toda os
   sinais da madrugada falham esses horários (sem rajada de manhã).
-- **Como no início (só travas de segurança):** confiança ≥ 58
-  coerente com o score, |score| ≥ 15, RSI compra 40–70 / venda 30–60,
-  preço não esticado da EMA21, resistência/suporte não colado,
-  timeframe maior contra forte trava (fraco não veta), blackout USD,
-  dados válidos, sem oposta no mesmo ativo em <4h nem duplicada em
-  <2h no mesmo sítio, exposição/cooldown como estavam. EMA,
-  checklist, confluência, estrutura e restantes indicadores ficam no
-  score/razões sem vetar. Abre na maioria dos horários com sinal
-  decente, sem garantia de acertos nem de resultado positivo; SL
-  continua possível. Gestão de risco sempre.
-- Se a fonte de preços (Binance/Kraken pública) falhar num horário, esse sinal
+- **VIP entrada cedo:** confiança ≥ 62 coerente com o score,
+  |score| ≥ 18, checklist pelo menos 3/6 a favor e no máximo 2
+  contra, confluência 3/4 ou estrutura a favor, estrutura não contra,
+  RSI compra 35–68 / venda 32–65, preço esticado >2,0× ATR da EMA21 retém,
+  resistência/suporte não colado, timeframe maior contra forte trava
+  (fraco só com confiança ≥75), blackout USD, dados válidos, sem duplicar a mesma operação ativa ativo+timeframe+direção nem
+  oposta no mesmo ativo+timeframe em <4h, exposição máxima
+  10 abertas / 6 mesma direção / 5 por ativo e cooldown como estava.
+  Tentativas nos dois ativos de dia e até 10 a decorrer
+  quando o mercado der, sem garantia de quantidade, TP3, acertos nem
+  resultado positivo; SL continua possível. Gestão de risco sempre.
+- Se a fonte de preços (OKX/Binance/Kraken pública) falhar num horário, esse sinal
   não é publicado com preços inventados; tenta outra vez dentro da janela.
 - O convite único vale 7 dias e só para 1 pessoa. Se expirar ou se gastar,
   gera outro no painel Admin (**Gerar convite canal VIP**).
@@ -151,9 +153,13 @@ Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
   acordado**. Se o Render adormecer, o aviso pode atrasar até alguém abrir o
   site — nunca duplica e nunca inventa preços. Ao fim de semana o ouro está
   fechado, por isso não há avisos de XAU/USD; o BTC funciona 24/7.
-- O preço vigiado vem das fontes públicas gratuitas (Binance/Kraken, XAU via
-  XAUUSDT/PAXGUSDT) e pode diferir ligeiramente do preço da corretora de
-  cada pessoa — um TP pode ser avisado um pouco antes/depois do que ela vê.
+- O preço vigiado vem das fontes públicas gratuitas: ouro primário OKX
+  pública (XAU-USDT-SWAP, alinhado com o spot/corretora); só se a OKX
+  falhar é que cai para PAXG (Binance/Kraken), e nesse caso a mensagem,
+  o site e a foto avisam que os níveis podem diferir ~20–25 do XAUUSD
+  da corretora. Cada operação fica guardada com a sua fonte e o preço
+  TP/SL e a foto do fecho usam sempre a mesma classe de fonte da
+  abertura (OKX nunca fecha uma operação PAXG antiga, nem o contrário).
 - A foto do gráfico usa as velas reais dessas mesmas fontes no momento da
   abertura/fecho. Se a fonte estiver em baixo no fecho, a foto atrasa para
   o ciclo seguinte em vez de sair com velas inventadas. Para desligar só
@@ -167,16 +173,16 @@ cria overfitting). Categorias: tendência, momentum, volatilidade,
 volume, níveis e estrutura.
 
 - **Tendência:** EMA 9/21/50, ADX/+DI/-DI (Wilder), Supertrend.
-- **Momentum:** RSI (compra 40–70, venda 30–60), MACD, Stochastic, CCI,
+- **Momentum:** RSI (entrada cedo VIP: compra 35–68, venda 32–65), MACD, Stochastic, CCI,
   divergência RSI, padrões engulfing/pin bar/doji.
 - **Volatilidade:** ATR (SL 1,6×ATR, TP 1:1/1:2/1:3), Bollinger,
   Keltner, squeeze, percentil de volatilidade, regime
   tendência forte/tendência/transição/lateral.
 - **Volume (só se a fonte o der de forma fiável):** volume relativo,
   OBV, MFI, VWAP da sessão UTC. Sem volume fiável fica neutro. O volume
-  do ouro (proxy PAXG) nunca veta um sinal VIP — só bónus/malus no
+  do ouro nunca veta um sinal VIP — só bónus/malus no
   score/checklist; volume/MFI também já não vetam no BTC (calibração
-  "como no início", 17/12/2026).
+  entrada cedo até 10 abertas, 18/12/2026).
 - **Níveis/estrutura:** suporte/resistência de swings, pivots clássicos
   do dia anterior, Donchian 20, Fibonacci (zona dourada 38,2–61,8%),
   HH/HL/LH/LL, BOS, CHoCH, liquidity sweep, FVG, order block.
@@ -188,8 +194,9 @@ volume, níveis e estrutura.
   parcial no TP2 + stop protegido no TP1; resto até TP3. Fechos BE e
   stop protegido são registados como tal, não como SL completo.
   O robô sugere a gestão no sinal — não executa ordens numa corretora.
-- **Risco:** máximo 6 operações abertas (2 por ativo, 3 na mesma
-  direção), sem oposta no mesmo ativo em <4h nem duplicada em <2h;
+- **Risco:** máximo 10 operações abertas (5 por ativo, 6 na mesma
+  direção), sem duplicar a mesma operação ativa
+  ativo+timeframe+direção nem oposta no mesmo ativo+timeframe em <4h;
   2 SL recentes sobem a fasquia (confiança ≥75), 3 SL seguidos pausam
   4h, −3R no dia pausa o resto do dia. Uma perda não bloqueia o dia.
 - **Qualidade de dados:** velas ordenadas/sem duplicados, OHLC
@@ -207,5 +214,6 @@ volume, níveis e estrutura.
   pode atrasar horários; notícias RSS não são feed institucional em
   tempo real; sem order flow, spread real da corretora, execução
   broker/slippage nem backtest longo validado. Mais indicadores não
-  garantem acertos nem lucro. Esperado: abre na maioria dos horários com sinal decente
-  (até 15/dia), sem garantia de quantidade nem de resultado.
+  garantem acertos nem lucro. Esperado no VIP entrada cedo: tentativas nos dois ativos de dia
+  e até 10 a decorrer quando o mercado der
+  (até 15/dia é teto), sem garantia de quantidade, TP3 nem resultado.

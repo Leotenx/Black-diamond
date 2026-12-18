@@ -36,7 +36,7 @@ Suporte: <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx<
 
 <section id="admin" class="card hidden"><h2>👑 Admin — pedidos VIP e utilizadores</h2><p id="adminMsg"></p><div id="adminBox">A carregar…</div></section>
 
-<h2 id="sinais">Sinais XAU/USD &amp; BTC/USD</h2><p class="muted">FREE: 2 sinais/dia · VIP: até 15 sinais/dia no total, abre na maioria dos horários com sinal decente (confiança ≥58) e só travas de segurança a vetar — RSI extremo, preço esticado, resistência/suporte colado, timeframe maior contra forte, blackout de notícias USD de alto impacto e dados desatualizados. Checklist 5.0 (tendência, momentum, volatilidade, volume, níveis e estrutura) continua no score e nas razões, sem vetar sozinho. Gestão breakeven/trailing. Sem garantia de resultado. BTC 24h, ouro 08:00–22:00 em dias úteis. Timeframes: 30m, 1h e 4h. Clica em “Desbloquear” num sinal. Confidence score é uma pontuação técnica documentada — não é probabilidade de lucro.</p>
+<h2 id="sinais">Sinais XAU/USD &amp; BTC/USD</h2><p class="muted">FREE: 2 sinais/dia · VIP entrada cedo: tentativas nos dois ativos nas janelas diurnas e até 10 operações a decorrer quando o mercado der, sem garantir quantidade nem TP3. Até 15 sinais/dia é teto, não promessa. Só abre com confiança ≥62, checklist pelo menos 3/6 a favor, confluência 3/4 ou estrutura a favor, estrutura não contra e travas de segurança — RSI extremo, preço esticado, resistência/suporte colado, timeframe maior contra, blackout de notícias USD de alto impacto e dados desatualizados. Gestão breakeven/trailing. Sem garantia de resultado. BTC 24h, ouro 08:00–22:00 em dias úteis. Timeframes: 30m, 1h e 4h. Ouro: fonte primária OKX pública (XAU-USDT-SWAP); se cair para PAXG, o cartão avisa que os níveis podem diferir ~20–25 do XAUUSD da corretora. Clica em “Desbloquear” num sinal. Confidence score é uma pontuação técnica documentada — não é probabilidade de lucro.</p>
 <div class="grid" id="signals"></div>
 
 <h2 id="noticias">📰 Notícias — o que está a acontecer agora</h2>
@@ -47,7 +47,7 @@ Suporte: <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx<
 
 <h2 id="planos">Planos</h2><div class="grid">
 <div class="card"><h3>FREE</h3><p>2 sinais por dia<br>Dashboard + mercados XAU/USD e BTC/USD<br>Telegram FREE</p><button onclick="show('auth')">JOIN FREE</button></div>
-<div class="card"><h3>💎 VIP VITALÍCIO — 160 €</h3><p>Pagamento único. Até 15 trades por dia no total, para sempre — abre na maioria dos horários com sinal decente, só com travas de segurança. BTC decorre 24h; ouro 08:00–22:00 em dias úteis. Operações 30m, 1h e 4h.<br>
+<div class="card"><h3>💎 VIP VITALÍCIO — 160 €</h3><p>Pagamento único. VIP entrada cedo, para sempre: tentativas nos dois ativos nas janelas diurnas e até 10 operações a decorrer quando o mercado der. Até 15 trades por dia é teto, não promessa, sem garantia de TP3 nem de lucro. BTC decorre 24h; ouro 08:00–22:00 em dias úteis. Operações 30m, 1h e 4h.<br>
 1. Envia <b>160 €</b> na Revolut para <b>@leomonde</b><br>2. Fala com <a href="https://t.me/leotenx">@leotenx</a> no Telegram<br>
 3. O VIP ativa após confirmação manual do pagamento.</p><button onclick="vipRequest()">Pedir ativação VIP</button><p id="vipMsg"></p></div></div>
 
@@ -82,14 +82,15 @@ async function loadMarket(){try{const d=await api('/api/market');market=d.signal
  $('signals').innerHTML=market.map((s,i)=>s.unavailable?`<div class="card"><h3>${s.asset} · ${s.timeframe}</h3><p>⚠️ Indisponível: ${s.error}</p></div>`:
  `<div class="card"><h3>${s.asset==='XAUUSD'?'🥇 XAU/USD — GOLD':'₿ BTC/USD — BITCOIN'} · ${s.timeframe}</h3>
  <canvas id="cv${i}"></canvas><p class="${s.direction==='BUY'?'buy':'sell'}"><b>${s.direction}</b> · Confidence score técnico: ${s.confidenceScore}/100</p>
- <p class="muted">Fonte: ${s.source} · EMA9 ${s.indicators.ema9} · EMA21 ${s.indicators.ema21} · EMA50 ${s.indicators.ema50}<br>
+ ${s.sourceWarning?`<p class="sell"><b>⚠️ ${esc(s.sourceWarning)}</b></p>`:''}
+ <p class="muted">Fonte: ${esc(s.source)} · EMA9 ${s.indicators.ema9} · EMA21 ${s.indicators.ema21} · EMA50 ${s.indicators.ema50}<br>
  RSI ${s.indicators.rsi} · ATR ${s.indicators.atr} · ADX ${s.indicators.adx??'—'} · Regime ${s.indicators.regime??'—'}<br>
  Suporte ${s.indicators.support} · Resistência ${s.indicators.resistance} · Checklist 5.0: ${s.checklistSummary?s.checklistSummary.favorable+'/6 a favor':'—'}<br>Estrutura: ${s.indicators.structure}</p>
  <div id="sig${i}"><button onclick="unlock(${i})">Desbloquear sinal (Entry/SL/TP)</button></div></div>`).join('');
  market.forEach((s,i)=>{if(s.candles)chart($('cv'+i),s.candles)});
  }catch(e){$('status').textContent='Mercado indisponível: '+e.message}}
 async function unlock(i){const s=market[i];try{const d=await api('/api/unlock','POST',{signalId:s.id});const g=d.signal;
- $('sig'+i).innerHTML=`<table><tr><td>Entry</td><td><b>${g.entry}</b></td></tr><tr><td>Stop Loss</td><td>${g.stopLoss}</td></tr>
+ $('sig'+i).innerHTML=`${g.sourceWarning?`<p class="sell"><b>⚠️ ${esc(g.sourceWarning)}</b></p>`:''}<table><tr><td>Entry</td><td><b>${g.entry}</b></td></tr><tr><td>Stop Loss</td><td>${g.stopLoss}</td></tr>
  <tr><td>TP1 / TP2 / TP3</td><td>${g.takeProfit1} / ${g.takeProfit2} / ${g.takeProfit3}</td></tr>
  <tr><td>Risco/Recompensa</td><td>${g.riskReward}</td></tr></table><p class="muted">${g.reasons.join(' · ')}</p>`;refreshMe();
  }catch(e){$('sig'+i).innerHTML='<p>'+e.message+'</p>';if(!me)show('auth')}}

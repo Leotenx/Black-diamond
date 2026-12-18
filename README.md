@@ -1,13 +1,13 @@
 # 💎 BLACK DIAMOND 5.0 — NOT EVERYONE GETS ACCESS
 
-Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), até 15 sinais/dia no total, abre na maioria dos horários com sinal decente e só travas de segurança (BTC 24h; ouro 08:00–22:00 em dias úteis; timeframes 30m, 1h e 4h (sem 15m)).
+Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), VIP entrada cedo (tentativas nos dois ativos nas janelas diurnas; até 10 operações a decorrer quando o mercado der; até 15 sinais/dia é teto, não promessa, sem garantia de quantidade, TP3 nem de lucro) (BTC 24h; ouro 08:00–22:00 em dias úteis; timeframes 30m, 1h e 4h (sem 15m)).
 Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 
 ## Stack (e porquê)
 - **Node.js puro (≥22.5), sem dependências** — nada para instalar, arranca em qualquer alojamento grátis.
 - **Neon Postgres grátis** (com `DATABASE_URL`) — contas, sessões, pedidos VIP e desbloqueios guardados para sempre, mesmo que o Render adormeça/reinicie. Acedido por SQL-over-HTTP com `fetch`, sem drivers para instalar. Sem `DATABASE_URL`, usa **SQLite local** (`node:sqlite`) só para testes.
 - **Frontend** HTML/CSS/JS numa página, com PWA (adicionar ao ecrã principal).
-- **Dados de mercado**: fontes públicas gratuitas (Binance pública; XAU via XAUUSDT/PAXGUSDT). Se a fonte falhar, o sinal aparece **indisponível** — nunca há preços inventados nem modo DEMO.
+- **Dados de mercado**: fontes públicas gratuitas (ouro primário OKX pública XAU-USDT-SWAP, sem chave; PAXG Binance/Kraken só fallback com aviso de que os níveis podem diferir ~20–25 do XAUUSD da corretora; BTC Binance/Kraken). Se a fonte falhar, o sinal aparece **indisponível** — nunca há preços inventados nem modo DEMO.
 - **Segurança**: passwords com hash scrypt, sessões com cookie HttpOnly, limites FREE/VIP impostos no servidor, VIP só com ativação manual do admin.
 
 > Nota: Vercel/Netlify grátis são ótimos para sites estáticos, mas não guardam base de dados SQLite de forma permanente. Para este projeto (login + limites), o **Render grátis** é a opção simples e dá domínio grátis `black-diamond.onrender.com`. Alternativas: Railway, Fly.io.
@@ -91,27 +91,33 @@ privado) no Render, o `telegram-vip.js`:
 - gera um **convite único** (`createChatInviteLink`, `member_limit=1`, 7 dias)
   quando o admin aceita um VIP — mostrado no painel Admin e no dashboard do
   cliente; sem aceitação, nenhum link. Despromover revoga o convite por usar.
-- publica **até 15 sinais VIP/dia no total** no canal privado (de hora a
-  hora 24h Europe/Lisbon, janela de retry de 55 min por horário: **BTC
-  decorre 24h** — também 23:00–07:00 e fim de semana — e o **ouro só
-  08:00–22:00 em dias úteis** com o mercado aberto; horário do ouro com
-  o mercado fechado passa a BTC), gerados
+- publica **até 15 sinais VIP/dia no total** no canal privado
+  (tentativas de hora a hora 24h Europe/Lisbon, janela de retry de
+  55 min: nas janelas diurnas tenta **os dois ativos**; **BTC decorre
+  24h** — também 23:00–07:00 e fim de semana — e o **ouro só
+  08:00–22:00 em dias úteis** com o mercado aberto; com o ouro
+  fechado só tenta BTC), gerados
   pelo mesmo motor/fontes reais do site, com Entry/SL/TP1-TP3/razões e
-  aviso de risco, **como no início**: abre na maioria dos horários com
-  sinal decente (confiança ≥ 58 coerente com o score, |score| ≥ 15) e
-  só vetam travas de segurança — RSI sem perseguir extremo (BUY 40–70,
-  SELL 30–60), preço não esticado da EMA21 (>2,5× ATR), resistência/
-  suporte colado (<0,35× ATR), timeframe maior contra forte
-  (|score| ≥40; contra fraco não veta), blackout USD de alto impacto,
+  aviso de risco, **VIP entrada cedo**: tentativas nos dois ativos nas janelas
+  diurnas e até 10 operações a decorrer quando o mercado der
+  (até 15/dia é teto, não promessa; sem garantia de TP3 nem de lucro).
+  Só abre com confiança ≥ 62 coerente com o score, |score| ≥ 18,
+  checklist 5.0 pelo menos 3/6 a favor e no máximo 2 contra,
+  confluência 3/4 ou estrutura a favor, estrutura não contra e travas
+  de segurança — RSI de entrada cedo (BUY 35–68, SELL 32–65),
+  preço esticado da EMA21 (>2,0× ATR retém — entrada tardia), resistência/suporte colado
+  (<0,35× ATR), timeframe maior contra forte (|score| ≥40 trava;
+  contra fraco só com confiança ≥75), blackout USD de alto impacto,
   dados desatualizados/inválidos, exposição/cooldown/limite diário.
-  EMA, checklist 5.0, confluência, estrutura, FVG/order block, vela de
-  confirmação, regime e volume/MFI/Stochastic/Bollinger/Supertrend/
-  CHoCH/divergência/volatilidade continuam no score e nas razões, sem
-  vetar sozinhos. Não abre oposta no mesmo ativo em <4h nem duplica a
-  mesma direção em <2h no mesmo sítio. A rotação de timeframes é só
-  **30m, 1h e 4h** (sem 15m; dia: 6× 30m, 5× 1h, 4× 4h; noite BTC:
-  5× 30m, 3× 1h, 1× 4h), mesmos horários de hora a hora e mesmo
-  limite de 15/dia. Os fracos óbvios ficam retidos sem reclamar o
+  FVG/order block, vela de confirmação, regime e
+  volume/MFI/Stochastic/Bollinger/Supertrend/divergência/volatilidade
+  continuam no score e nas razões, sem vetar sozinhos. Não duplica a
+  mesma operação ativa ativo+timeframe+direção nem abre oposta no
+  mesmo ativo+timeframe em <4h; exposição máxima 10 abertas / 6 mesma
+  direção / 5 por ativo. Nas janelas diurnas tenta os dois ativos,
+  cada um com rotação própria só **30m, 1h e 4h** (sem 15m; ouro
+  30m→1h→4h, BTC 1h→4h→30m); à noite só BTC (5× 30m, 3× 1h, 1× 4h).
+  Limite de 15 publicados/dia é teto. Os fracos óbvios ficam retidos sem reclamar o
   horário — tenta outra vez dentro da janela de 55 min. Sem garantia
   de quantidade nem de resultado positivo. O confidence score real do
   motor vai na mensagem (nunca alterado).
@@ -133,7 +139,13 @@ privado) no Render, o `telegram-vip.js`:
   linhas Entry/TP1/TP2/TP3/SL com preços, momento da entrada e legenda com
   o resultado e aviso de risco — para explicar de onde veio o resultado.
   A foto do fecho leva uma seta bem visível a dizer **COMPLETO**, a apontar
-  para o ponto de fecho real.
+  para o ponto de fecho real. Depois dela sai sempre a imagem final
+  **OPERAÇÃO ENCERRADA** (preto/roxo/dourado) a explicar se ganhámos ou
+  não: ativo/timeframe/direção, Entry, preço de fecho real, TP
+  atingidos e resultado em R do journal (ganhámos só com R>0, perdemos
+  com R<0, breakeven com R~0; sem lucro em euros inventado), uma única
+  vez por fecho TP3/SL/breakeven/stop protegido, com retry se o envio
+  falhar.
   A foto do fecho é reclamada na BD (`chart_sent`) antes de enviar, por isso
   reinícios não duplicam; se a fonte de velas falhar no fecho, tenta outra
   vez no ciclo seguinte (nunca gráfico inventado). `TELEGRAM_VIP_CHART=0`
@@ -153,8 +165,9 @@ privado) no Render, o `telegram-vip.js`:
 
 ⚠️ Render grátis adormece sem visitas: um sinal pode atrasar dentro da janela
 de 55 min ou falhar esse horário, e um aviso TP/SL pode atrasar até o site
-acordar — nunca duplica nem inventa preços. O preço das fontes públicas pode
-diferir ligeiramente do da corretora.
+acordar — nunca duplica nem inventa preços. O ouro usa OKX pública XAU-USDT-SWAP (alinhado com o spot); se cair
+para PAXG, mensagem/site/foto avisam diferença possível de ~20–25
+face ao XAUUSD da corretora.
 
 ## Aviso de risco
 BLACK DIAMOND provides market analysis and educational trading information. Trading financial instruments involves substantial risk and may result in the loss of capital. All trading decisions are made at the user’s own responsibility. Past performance does not guarantee future results. BLACK DIAMOND does not guarantee profits or trading success.
@@ -170,16 +183,16 @@ cria overfitting). Categorias: tendência, momentum, volatilidade,
 volume, níveis e estrutura.
 
 - **Tendência:** EMA 9/21/50, ADX/+DI/-DI (Wilder), Supertrend.
-- **Momentum:** RSI (compra 40–70, venda 30–60), MACD, Stochastic, CCI,
+- **Momentum:** RSI (entrada cedo VIP: compra 35–68, venda 32–65), MACD, Stochastic, CCI,
   divergência RSI, padrões engulfing/pin bar/doji.
 - **Volatilidade:** ATR (SL 1,6×ATR, TP 1:1/1:2/1:3), Bollinger,
   Keltner, squeeze, percentil de volatilidade, regime
   tendência forte/tendência/transição/lateral.
 - **Volume (só se a fonte o der de forma fiável):** volume relativo,
   OBV, MFI, VWAP da sessão UTC. Sem volume fiável fica neutro. O volume
-  do ouro (proxy PAXG) nunca veta um sinal VIP — só bónus/malus no
+  do ouro nunca veta um sinal VIP — só bónus/malus no
   score/checklist; volume/MFI também já não vetam no BTC (calibração
-  "como no início", 17/12/2026).
+  entrada cedo até 10 abertas, 18/12/2026).
 - **Níveis/estrutura:** suporte/resistência de swings, pivots clássicos
   do dia anterior, Donchian 20, Fibonacci (zona dourada 38,2–61,8%),
   HH/HL/LH/LL, BOS, CHoCH, liquidity sweep, FVG, order block.
@@ -191,8 +204,9 @@ volume, níveis e estrutura.
   parcial no TP2 + stop protegido no TP1; resto até TP3. Fechos BE e
   stop protegido são registados como tal, não como SL completo.
   O robô sugere a gestão no sinal — não executa ordens numa corretora.
-- **Risco:** máximo 6 operações abertas (2 por ativo, 3 na mesma
-  direção), sem oposta no mesmo ativo em <4h nem duplicada em <2h;
+- **Risco:** máximo 10 operações abertas (5 por ativo, 6 na mesma
+  direção), sem duplicar a mesma operação ativa
+  ativo+timeframe+direção nem oposta no mesmo ativo+timeframe em <4h;
   2 SL recentes sobem a fasquia (confiança ≥75), 3 SL seguidos pausam
   4h, −3R no dia pausa o resto do dia. Uma perda não bloqueia o dia.
 - **Qualidade de dados:** velas ordenadas/sem duplicados, OHLC
@@ -210,5 +224,6 @@ volume, níveis e estrutura.
   pode atrasar horários; notícias RSS não são feed institucional em
   tempo real; sem order flow, spread real da corretora, execução
   broker/slippage nem backtest longo validado. Mais indicadores não
-  garantem acertos nem lucro. Esperado: abre na maioria dos horários com sinal decente
-  (até 15/dia), sem garantia de quantidade nem de resultado.
+  garantem acertos nem lucro. Esperado no VIP entrada cedo: tentativas nos dois ativos de dia
+  e até 10 a decorrer quando o mercado der
+  (até 15/dia é teto), sem garantia de quantidade, TP3 nem resultado.

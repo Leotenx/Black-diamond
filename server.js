@@ -2,6 +2,7 @@ import http from 'node:http';import fs from 'node:fs';import path from 'node:pat
 import crypto from 'node:crypto';import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';import {analyze,higherTimeframeFor,trendBias,validateCandles,BOT_VERSION} from './indicators.js';
 import {createNewsService} from './news.js';
+import {createMarketData,sourceClassFor} from './market-data.js';
 import {startTelegramCopier} from './telegram-copier.js';
 import {createTelegramVip} from './telegram-vip.js';
 const root=path.dirname(fileURLToPath(import.meta.url)); // flat: tudo na raiz
@@ -74,52 +75,18 @@ const limit=u=>u.role==='VIP'||u.role==='ADMIN'?15:2;
 async function usedToday(u){const rows=await q('SELECT COUNT(*) n FROM unlocks WHERE user_id=? AND day=?',[u.id,day()]);return Number(rows[0]?.n||0)}
 
 // ---- Market data: free public sources, no invented prices ----
-const cache=new Map();
-const newsService=createNewsService();
+// Ouro primário OKX pública XAU-USDT-SWAP; PAXG só fallback com aviso
+// (market-data.js). BTC Binance pública com fallback Kraken.
+const marketData=createMarketData();
+const candles=(asset,tf,opts)=>marketData.candles(asset,tf,opts);
 function assertCandles(cs,tf){const v=validateCandles(cs,tf,Date.now());
  if(!v.ok)throw new Error('Dados de mercado inválidos/desatualizados: '+v.issues.join('; '))}
-// Qualidade de dados 5.0: ordena, remove duplicados e velas incoerentes.
-// Velas antigas reais só servem para foto de fecho (allowStale), nunca
-// para abrir sinal nem disparar TP/SL.
-function cleanCandles(raw){
- const byT=new Map();
- for(const k of raw||[]){
-  const c={t:Number(k.t),o:Number(k.o),h:Number(k.h),l:Number(k.l),c:Number(k.c),v:Number(k.v)};
-  if([c.t,c.o,c.h,c.l,c.c].every(Number.isFinite)&&c.c>0&&c.h>=Math.max(c.o,c.c)&&c.l<=Math.min(c.o,c.c)&&c.h>=c.l)
-   byT.set(c.t,c);
- }
- return[...byT.values()].sort((a,b)=>a.t-b.t);
-}
-async function candles(asset,tf,opts={}){
- const key=asset+tf;const hit=cache.get(key);if(hit&&Date.now()-hit.at<60000){if(!opts.allowStale)assertCandles(hit.data.candles,tf);return hit.data}
- const interval={'30m':'30m','1h':'1h','4h':'4h','1d':'1d'}[tf];
- const symbols=asset==='BTCUSD'?['BTCUSDT']:['XAUUSDT','PAXGUSDT'];
- let lastErr;
- for(const sym of symbols){
-  for(const base of ['https://api.binance.com/api/v3/klines','https://fapi.binance.com/fapi/v1/klines']){
-   try{const r=await fetch(`${base}?symbol=${sym}&interval=${interval}&limit=200`,{signal:AbortSignal.timeout(8000)});
-    if(!r.ok)throw new Error(r.status);const raw=await r.json();
-    const data=cleanCandles(raw.map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]})));
-    if(data.length<60)throw new Error('poucos dados');if(!opts.allowStale)assertCandles(data,tf);
-    const out={candles:data,source:`Binance pública (${sym})`};cache.set(key,{at:Date.now(),data:out});return out;
-   }catch(e){lastErr=e}
-  }
- }
- // Fallback: Kraken pública
- try{const pair=asset==='BTCUSD'?'XBTUSD':'PAXGUSD',mins={'30m':30,'1h':60,'4h':240,'1d':1440}[tf];
-  const r=await fetch(`https://api.kraken.com/0/public/OHLC?pair=${pair}&interval=${mins}`,{signal:AbortSignal.timeout(8000)});
-  const j=await r.json();const raw=Object.values(j.result||{}).find(Array.isArray);
-  const data=cleanCandles((raw||[]).map(k=>({t:k[0]*1000,o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[6]})));
-  if(data.length>=60){if(!opts.allowStale)assertCandles(data,tf);const out={candles:data,source:`Kraken pública (${pair})`};cache.set(key,{at:Date.now(),data:out});return out}
- }catch(e){lastErr=e}
- throw new Error('Fonte de mercado indisponível neste momento');
-}
 async function signals(){
  const out=[];const now=Date.now();
  for(const asset of['XAUUSD','BTCUSD'])for(const tf of['30m','1h','4h']){
-  try{const{candles:cs,source}=await candles(asset,tf);
+  try{const{candles:cs,source,sourceClass,sourceWarning}=await candles(asset,tf);
    // Indicadores na última vela fechada; entrada no preço real atual.
-   out.push({...analyze(asset,tf,cs,{now}),source,candles:cs.slice(-80)})}
+   out.push({...analyze(asset,tf,cs,{now}),source,sourceClass,sourceWarning,candles:cs.slice(-80)})}
   catch(e){out.push({asset,timeframe:tf,unavailable:true,error:e.message})}
  }
  return out;
@@ -127,23 +94,25 @@ async function signals(){
 // Canal VIP privado Telegram: convite único ao aceitar VIP + até 15 sinais
 // VIP/dia no total automáticos (de hora a hora 24h Europe/Lisbon: BTC
 // 24h, ouro 08:00–22:00 dias úteis), só nos
-// como no início (telegram-vip.js: sinal decente confiança >=58 e só
+// VIP entrada cedo (telegram-vip.js: dois ativos/janela diurna,
+// até 10 abertas, confiança >=62, checklist
+// >=3/6, confluência 3/4 ou estrutura a favor, estrutura não contra e
 // travas de segurança — RSI extremo, preço esticado, nível colado,
-// timeframe maior contra forte, blackout e dados válidos). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
+// timeframe maior contra, blackout e dados válidos). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
 // no Render; sem eles fica desligado sem partir o site. O público continua
 // só com FREE (copiador). getSignal usa o mesmo motor/fontes reais do site:
 // se a fonte falhar, lança e nada é publicado (nunca sinal inventado).
 async function vipSignal(asset,tf){
  const now=Date.now();
- const{candles:cs,source}=await candles(asset,tf);
- const signal={...analyze(asset,tf,cs,{now}),source,candles:cs.slice(-80)};
+ const{candles:cs,source,sourceClass,sourceWarning}=await candles(asset,tf);
+ const signal={...analyze(asset,tf,cs,{now}),source,sourceClass,sourceWarning,candles:cs.slice(-80)};
  // Confirmação top-down com dados reais: 30m/1h olham para o 4h, o 4h
  // para o diário. Se o timeframe maior falhar, fica marcado indisponível
  // e o filtro não inventa tendência — decide só com o timeframe do sinal.
  const htf=higherTimeframeFor(tf);
  if(htf){
   try{
-   const{ candles:hcs,source:hsource}=await candles(asset,htf);
+   const{ candles:hcs,source:hsource}=await candles(asset,htf,{sourceClass});
    const higher=analyze(asset,htf,hcs,{now});
    signal.higherTimeframe={timeframe:htf,trend:trendBias(higher),
     direction:higher.direction,score:higher.score,source:hsource};
@@ -153,19 +122,21 @@ async function vipSignal(asset,tf){
 }
 // Velas reais (mesma fonte pública) para a foto do gráfico de cada
 // operação VIP, na abertura e depois do fecho (TP3/SL).
-async function vipCandles(asset,tf){
- const{candles:cs,source}=await candles(asset,tf,{allowStale:true});
- return{candles:cs.slice(-80),source};
+async function vipCandles(asset,tf,preferredSource=null){
+ const{candles:cs,source,sourceClass,sourceWarning}=await candles(asset,tf,
+  {allowStale:true,sourceClass:sourceClassFor(preferredSource)});
+ return{candles:cs.slice(-80),source,sourceClass,sourceWarning};
 }
 // Preço real atual (fecho da vela 30m atual, mesmas fontes públicas) para os
 // avisos TP1/TP2/TP3/SL das operações VIP. Fonte falhou = lança, e nenhum
 // aviso dispara com preço inventado.
-async function vipPrice(asset){
- const{candles:cs,source}=await candles(asset,'30m');
+async function vipPrice(asset,preferredSource=null){
+ const{candles:cs,source,sourceClass,sourceWarning}=await candles(asset,'30m',
+  {sourceClass:sourceClassFor(preferredSource)});
  const price=cs.at(-1)?.c;
  if(!Number.isFinite(price)||price<=0)throw new Error('Preço indisponível neste momento');
  assertCandles(cs,'30m'); // preço stale não dispara TP/SL
- return{price,source};
+ return{price,source,sourceClass,sourceWarning};
 }
 const telegramVip=createTelegramVip({q,env:process.env,getSignal:vipSignal,getPrice:vipPrice,getCandles:vipCandles,getBlackout:(at)=>newsService.getBlackout(at)});
 const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.jpg':'image/jpeg','.png':'image/png','.json':'application/json','.webmanifest':'application/manifest+json'};

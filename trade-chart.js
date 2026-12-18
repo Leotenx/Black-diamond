@@ -9,6 +9,7 @@
 // velas reais válidas, lança erro e nenhuma foto é enviada.
 
 import zlib from 'node:zlib';
+import { isPaxgSource } from './market-data.js';
 
 export const CHART_WIDTH = 1200;
 export const CHART_HEIGHT = 760;
@@ -243,9 +244,22 @@ const fmt = (asset, v) => Number(v).toFixed(asset === 'BTCUSD' ? 1 : 2);
 
 // Desenha a foto da operação. outcome: 'OPEN' | 'TP3' | 'SL' | 'BE' |
 // 'TRAIL' (fecho leva seta COMPLETO; os níveis são sempre os reais).
+// Linhas do rodapé da foto. Fallback PAXG leva aviso bem visível dentro
+// da própria imagem: os níveis podem diferir ~20–25 do XAUUSD da corretora.
+export function chartFooterLines(source, long, sourceWarning = null) {
+  const src = asciiText(source || 'FONTE PUBLICA').slice(0, 44);
+  if (sourceWarning || isPaxgSource(source)) {
+    return [`VELAS REAIS: ${src}`,
+            'FONTE PAXG: NIVEIS PODEM DIFERIR ~20-25 DO XAUUSD DA CORRETORA'];
+  }
+  return [`VELAS REAIS: ${src}`,
+          long ? 'BUY: TP ACIMA DA ENTRY, SL ABAIXO'
+               : 'SELL: TP ABAIXO DA ENTRY, SL ACIMA'];
+}
+
 export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
                                       outcome = 'OPEN', currentPrice = null,
-                                      source = null } = {}) {
+                                      source = null, sourceWarning = null } = {}) {
   const trade = normalizeTrade(rawTrade);
   const candles = cleanCandles(rawCandles);
   const assetLabel = trade.asset === 'BTCUSD' ? 'BTC/USD' : 'XAU/USD';
@@ -399,14 +413,126 @@ export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
 
   img.frame(X0, Y0, X1, Y1, COLORS.gold, 2);
 
-  // Rodapé: fonte real + aviso (sem promessa de lucro).
-  const src = asciiText(source || trade.source || 'FONTE PUBLICA').slice(0, 44);
-  img.text(`VELAS REAIS: ${src}`, 54, 672, COLORS.muted, 2);
-  img.text(long ? 'BUY: TP ACIMA DA ENTRY, SL ABAIXO' : 'SELL: TP ABAIXO DA ENTRY, SL ACIMA',
-           54, 698, COLORS.muted, 2);
-  const warn = 'ANALISE EDUCACIONAL - OPERAR ENVOLVE RISCO';
-  img.text(warn, CHART_WIDTH - 44 - img.textWidth(warn, 2), 698, COLORS.gold, 2);
+  // Rodapé: fonte real + aviso (sem promessa de lucro). PAXG avisa na foto.
+  const [footerSource, footerNote] = chartFooterLines(
+    source || trade.source, long, sourceWarning);
+  const paxg = footerNote.startsWith('FONTE PAXG');
+  img.text(footerSource, 54, 672, COLORS.muted, 2);
+  img.text(footerNote, 54, 698, paxg ? COLORS.red : COLORS.muted, 2);
+  if (!paxg) {
+    const warn = 'ANALISE EDUCACIONAL - OPERAR ENVOLVE RISCO';
+    img.text(warn, CHART_WIDTH - 44 - img.textWidth(warn, 2), 698, COLORS.gold, 2);
+  }
   img.diamond(CHART_WIDTH - 66, 672, 12, COLORS.gold);
+
+  return encodePng(img);
+}
+
+// --- Imagem final de resultado: OPERAÇÃO ENCERRADA, ganhámos ou não. ---
+// O veredito sai só do result_r real do journal (ponderado por parciais
+// em terços): R > 0 ganhámos, R < 0 perdemos, R ~ 0 breakeven. Sem
+// result_r registado não se inventa veredito nem lucro em euros.
+export function closedResultSummary({ trade: rawTrade, outcome = 'SL',
+                                      closedPrice = null, resultR = null } = {}) {
+  const trade = normalizeTrade(rawTrade);
+  const r = num(resultR ?? rawTrade?.result_r ?? rawTrade?.resultR);
+  const verdict = r === null ? 'SEM RESULTADO REGISTADO'
+    : r > 0.005 ? 'GANHAMOS'
+    : r < -0.005 ? 'PERDEMOS' : 'BREAKEVEN';
+  const tpHit = [1, 2, 3].filter((level) =>
+    Number(rawTrade?.[`tp${level}_hit`]) === 1 ||
+    (outcome === 'TP3' && level === 3) ||
+    (outcome === 'TRAIL' && level <= 2) ||
+    (outcome === 'BE' && level === 1));
+  const explanation = outcome === 'TP3'
+    ? 'O preco atravessou TP1, TP2 e TP3. Operacao completa.'
+    : outcome === 'TRAIL'
+      ? 'TP1 e TP2 atingidos; o resto fechou no stop protegido do TP1.'
+      : outcome === 'BE'
+        ? 'TP1 atingido; o resto fechou no breakeven, na entrada.'
+        : tpHit.length
+          ? `Atingiu ${tpHit.map((l) => `TP${l}`).join(' e ')}, mas o resto fechou no SL.`
+          : 'Nao atingiu TP1 e fechou no SL. Gestao de risco sempre.';
+  return {
+    trade, outcome, verdict,
+    resultR: r,
+    resultLabel: r === null ? 'R nao registado'
+      : `${r > 0 ? '+' : ''}${r.toFixed(2)}R`,
+    closedPrice: num(closedPrice ?? rawTrade?.closed_price),
+    tpHit,
+    tpLabel: tpHit.length ? tpHit.map((l) => `TP${l}`).join(' + ') : 'Nenhum TP',
+    explanation,
+  };
+}
+
+export function renderClosedResultPng({ trade: rawTrade, outcome = 'SL',
+                                        closedPrice = null, resultR = null,
+                                        source = null, sourceWarning = null } = {}) {
+  const s = closedResultSummary({ trade: rawTrade, outcome, closedPrice, resultR });
+  const { trade } = s;
+  const assetLabel = trade.asset === 'BTCUSD' ? 'BTC/USD' : 'XAU/USD';
+  const verdictColor = s.verdict === 'GANHAMOS' ? COLORS.green
+    : s.verdict === 'PERDEMOS' ? COLORS.red : COLORS.goldLight;
+
+  const img = new Raster(CHART_WIDTH, CHART_HEIGHT, COLORS.bg);
+  img.frame(10, 10, CHART_WIDTH - 11, CHART_HEIGHT - 11, COLORS.gold, 3);
+  img.rect(13, 13, CHART_WIDTH - 14, 18, COLORS.purple);
+  img.rect(13, CHART_HEIGHT - 19, CHART_WIDTH - 14, CHART_HEIGHT - 14, COLORS.purple);
+  // Brilho roxo suave atrás do veredito (preto/roxo/dourado da casa).
+  img.rect(54, 150, CHART_WIDTH - 55, 330, COLORS.purple, 0.16);
+  img.frame(54, 150, CHART_WIDTH - 55, 330, verdictColor, 3);
+
+  img.diamond(62, 62, 28, COLORS.gold);
+  img.text('BLACK DIAMOND VIP', 108, 38, COLORS.goldLight, 4);
+  img.text('NOT EVERYONE GETS ACCESS', 108, 82, COLORS.muted, 2);
+  // Símbolo do ativo: círculo dourado BTC / ouro.
+  img.circle(CHART_WIDTH - 110, 66, 42, COLORS.gold, true);
+  img.circle(CHART_WIDTH - 110, 66, 42, COLORS.goldLight);
+  const sym = trade.asset === 'BTCUSD' ? 'BTC' : 'XAU';
+  img.text(sym, CHART_WIDTH - 110 - img.textWidth(sym, 3) / 2, 56, COLORS.ink, 3);
+
+  const title = 'OPERACAO ENCERRADA';
+  img.text(title, (CHART_WIDTH - img.textWidth(title, 5)) / 2, 176, COLORS.white, 5);
+  img.text(s.verdict, (CHART_WIDTH - img.textWidth(s.verdict, 7)) / 2, 238, verdictColor, 7);
+
+  const head = `${assetLabel} ${trade.timeframe} ${trade.direction}`;
+  img.text(head, (CHART_WIDTH - img.textWidth(head, 4)) / 2, 356, COLORS.white, 4);
+
+  // Caixas de valores reais: Entry, fecho, TP atingidos, resultado em R.
+  const boxes = [
+    ['ENTRY', fmt(trade.asset, trade.entry), COLORS.goldLight],
+    ['FECHO', s.closedPrice === null ? 'NAO REGISTADO' : fmt(trade.asset, s.closedPrice), COLORS.cyan],
+    ['TP ATINGIDOS', s.tpLabel.toUpperCase(), COLORS.green],
+    ['RESULTADO', s.resultLabel.toUpperCase(), verdictColor],
+  ];
+  const boxW = 252, gap = 20, x0 = (CHART_WIDTH - (boxW * 4 + gap * 3)) / 2;
+  boxes.forEach(([label, value, color], i) => {
+    const x = x0 + i * (boxW + gap);
+    img.rect(x, 424, x + boxW, 540, COLORS.panel);
+    img.frame(x, 424, x + boxW, 540, color, 3);
+    img.text(label, x + (boxW - img.textWidth(label, 2)) / 2, 446, COLORS.muted, 2);
+    const scale = [4, 3, 2].find((sc) => img.textWidth(value, sc) <= boxW - 24) || 2;
+    img.text(value, x + (boxW - img.textWidth(value, scale)) / 2, 484, color, scale);
+  });
+
+  img.text(s.explanation, (CHART_WIDTH - img.textWidth(s.explanation, 3)) / 2,
+           578, COLORS.white, 3);
+  const outcomeLine = `FECHO: ${outcome === 'TRAIL' ? 'STOP PROTEGIDO' : outcome}` +
+    `  SL ${fmt(trade.asset, trade.stopLoss)}  TP1 ${fmt(trade.asset, trade.tp1)}` +
+    `  TP2 ${fmt(trade.asset, trade.tp2)}  TP3 ${fmt(trade.asset, trade.tp3)}`;
+  img.text(outcomeLine, (CHART_WIDTH - img.textWidth(outcomeLine, 2)) / 2,
+           632, COLORS.muted, 2);
+
+  const src = source || trade.source;
+  if (sourceWarning || isPaxgSource(src)) {
+    const warn = 'FONTE PAXG: NIVEIS PODEM DIFERIR ~20-25 DO XAUUSD DA CORRETORA';
+    img.text(warn, (CHART_WIDTH - img.textWidth(warn, 2)) / 2, 676, COLORS.red, 2);
+  } else if (src) {
+    const line = `FONTE: ${asciiText(src).slice(0, 52)}`;
+    img.text(line, (CHART_WIDTH - img.textWidth(line, 2)) / 2, 676, COLORS.muted, 2);
+  }
+  const risk = 'RESULTADO EM R DO JOURNAL - SEM PROMESSA DE LUCRO - OPERAR ENVOLVE RISCO';
+  img.text(risk, (CHART_WIDTH - img.textWidth(risk, 2)) / 2, 706, COLORS.gold, 2);
 
   return encodePng(img);
 }

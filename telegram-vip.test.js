@@ -8,10 +8,14 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  createTelegramVip, parseVipChannelId, vipSlotFor, formatVipSignal, VIP_SLOTS,
+  createTelegramVip, parseVipChannelId, vipSlotFor, vipAttemptsFor, formatVipSignal, formatChartCaption,
+  formatClosedResultCaption, VIP_SLOTS,
   SLOT_WINDOW_MINUTES, assessVipMoment, assessActiveExposure,
   assessGlobalExposure, assessRiskCooldown, tradeStats,
-  VIP_MIN_CONFIDENCE, VIP_DAILY_LIMIT, VIP_RSI_BUY_MAX, VIP_RSI_SELL_MIN,
+  VIP_MIN_CONFIDENCE, VIP_DAILY_LIMIT, VIP_RSI_BUY_MIN, VIP_RSI_BUY_MAX,
+  VIP_RSI_SELL_MIN, VIP_RSI_SELL_MAX, VIP_MAX_EMA21_EXTENSION_ATR,
+  VIP_MAX_ACTIVE_TRADES, VIP_MAX_ACTIVE_PER_ASSET,
+  VIP_MAX_ACTIVE_SAME_DIRECTION,
   VIP_HTF_STRONG_SCORE, VIP_MIN_SCORE,
 } from './telegram-vip.js';
 
@@ -61,6 +65,9 @@ const fakeSignal = (id = 'XAUUSD-30m-1-BUY') => ({
                 atr: 6.5, ema21DistanceAtr: 0.85, candleBodyAtr: 0.3,
                 structure: 'Bullish HH/HL' },
   higherTimeframe: { timeframe: '4h', trend: 'bullish' },
+  checklist: { trend: 'bullish', momentum: 'bullish', volatility: 'bullish',
+               volume: 'neutral', levels: 'bullish', structure: 'bullish' },
+  checklistSummary: { favorable: 5, against: 0, neutral: 1 },
   reasons: ['EMA 9 > 21 > 50 (tendência de alta)', 'Preço acima da EMA 50',
             'MACD acima da linha de sinal', 'RSI 58.2 em força compradora',
             'Estrutura bullish: máximos e mínimos ascendentes (HH/HL)'],
@@ -87,68 +94,65 @@ test('parseVipChannelId só aceita IDs -100...', () => {
   assert.equal(parseVipChannelId(undefined), null);
 });
 
-test('horários VIP: BTC 24h de hora a hora, ouro 08:00–22:00 dias úteis, limite 15/dia', () => {
+test('horários VIP: dois ativos de dia, BTC 24h, ouro 08:00–22:00 dias úteis, limite 15/dia', () => {
   assert.equal(VIP_DAILY_LIMIT, 15);
-  assert.equal(VIP_SLOTS.length, 24); // tentativas de hora a hora 24h
-  assert.deepEqual(VIP_SLOTS.slice(0, 15).map((s) => s.time), [
-    '08:00', '09:00', '10:00', '11:00', '12:00',
-    '13:00', '14:00', '15:00', '16:00', '17:00',
-    '18:00', '19:00', '20:00', '21:00', '22:00',
-  ]);
-  // Noite só BTC: 23:00–07:00.
-  assert.deepEqual(VIP_SLOTS.slice(15).map((s) => s.time),
+  // 15 janelas diurnas × 2 ativos + 9 noturnas BTC = 39 tentativas.
+  assert.equal(VIP_SLOTS.length, 39);
+  const day = VIP_SLOTS.slice(0, 30), night = VIP_SLOTS.slice(30);
+  assert.equal(day.filter((x) => x.asset === 'XAUUSD').length, 15);
+  assert.equal(day.filter((x) => x.asset === 'BTCUSD').length, 15);
+  assert.ok(night.every((x) => x.asset === 'BTCUSD'));
+  assert.deepEqual(night.map((x) => x.time),
     ['23:00', '00:00', '01:00', '02:00', '03:00', '04:00', '05:00', '06:00', '07:00']);
-  assert.ok(VIP_SLOTS.slice(15).every((s) => s.asset === 'BTCUSD'));
-  // Rotação diurna: ativos alternados (8 XAU + 7 BTC) e timeframes.
-  assert.equal(VIP_SLOTS.slice(0, 15).filter((s) => s.asset === 'XAUUSD').length, 8);
-  assert.equal(VIP_SLOTS.slice(0, 15).filter((s) => s.asset === 'BTCUSD').length, 7);
-  assert.deepEqual(VIP_SLOTS.slice(0, 3).map((s) => `${s.asset} ${s.timeframe}`),
-    ['XAUUSD 30m', 'BTCUSD 30m', 'XAUUSD 1h']);
-  assert.deepEqual(VIP_SLOTS[14], { time: '22:00', asset: 'XAUUSD', timeframe: '4h' });
-  // Sem 15m: rotação só 30m/1h/4h, mesmos horários e limite de 15/dia.
-  // Dia 6× 30m + 5× 1h + 4× 4h; noite BTC 5× 30m + 3× 1h + 1× 4h.
-  const countTf = (slots, tf) => slots.filter((s) => s.timeframe === tf).length;
-  assert.equal(countTf(VIP_SLOTS, '15m'), 0);
-  assert.ok(VIP_SLOTS.every((s) => ['30m', '1h', '4h'].includes(s.timeframe)));
-  assert.equal(countTf(VIP_SLOTS.slice(0, 15), '30m'), 6);
-  assert.equal(countTf(VIP_SLOTS.slice(0, 15), '1h'), 5);
-  assert.equal(countTf(VIP_SLOTS.slice(0, 15), '4h'), 4);
-  assert.equal(countTf(VIP_SLOTS.slice(15), '30m'), 5);
-  assert.equal(countTf(VIP_SLOTS.slice(15), '1h'), 3);
-  assert.equal(countTf(VIP_SLOTS.slice(15), '4h'), 1);
-  assert.ok(VIP_SLOTS.some((s) => s.asset === 'XAUUSD' && s.timeframe === '30m'));
-  assert.ok(VIP_SLOTS.some((s) => s.asset === 'BTCUSD' && s.timeframe === '30m'));
+  // Rotação própria por ativo, só 30m/1h/4h, desfasada entre ativos.
+  assert.ok(VIP_SLOTS.every((x) => ['30m', '1h', '4h'].includes(x.timeframe)));
+  assert.deepEqual(day.slice(0, 6).map((x) => `${x.time} ${x.asset} ${x.timeframe}`), [
+    '08:00 XAUUSD 30m', '08:00 BTCUSD 1h',
+    '09:00 XAUUSD 1h', '09:00 BTCUSD 4h',
+    '10:00 XAUUSD 4h', '10:00 BTCUSD 30m',
+  ]);
+  for (const asset of ['XAUUSD', 'BTCUSD']) {
+    const slots = day.filter((x) => x.asset === asset);
+    for (const tf of ['30m', '1h', '4h']) {
+      assert.equal(slots.filter((x) => x.timeframe === tf).length, 5, `${asset} ${tf}`);
+    }
+  }
   assert.equal(SLOT_WINDOW_MINUTES, 55);
   assert.ok(SLOT_WINDOW_MINUTES < 60);
-  // 16 dez 2026 = quarta, inverno em Lisboa (UTC+0).
-  const s0 = vipSlotFor(new Date('2026-12-16T08:05:00Z'));
-  assert.equal(s0.index, 0); assert.equal(s0.day, '2026-12-16');
-  assert.equal(s0.asset, 'XAUUSD');
-  assert.equal(vipSlotFor(new Date('2026-12-16T08:54:00Z')).index, 0);
-  assert.equal(vipSlotFor(new Date('2026-12-16T08:55:00Z')), null); // pausa antes do seguinte
-  assert.equal(vipSlotFor(new Date('2026-12-16T09:00:00Z')).index, 1);
-  assert.equal(vipSlotFor(new Date('2026-12-16T22:00:00Z')).index, 14);
-  assert.equal(vipSlotFor(new Date('2026-12-16T22:54:00Z')).index, 14);
-  assert.equal(vipSlotFor(new Date('2026-12-16T22:55:00Z')), null);
-  // BTC à noite/madrugada.
-  const night = vipSlotFor(new Date('2026-12-16T23:05:00Z'));
-  assert.equal(night.index, 15); assert.equal(night.asset, 'BTCUSD');
-  const dawn = vipSlotFor(new Date('2026-12-17T03:05:00Z'));
-  assert.equal(dawn.asset, 'BTCUSD'); assert.equal(dawn.day, '2026-12-17');
+  // 16 dez 2026 = quarta, inverno em Lisboa (UTC+0): dois ativos.
+  const a0 = vipAttemptsFor(new Date('2026-12-16T08:05:00Z'));
+  assert.deepEqual(a0.map((x) => `${x.asset} ${x.timeframe}`),
+    ['XAUUSD 30m', 'BTCUSD 1h']);
+  assert.equal(a0[0].day, '2026-12-16');
+  assert.notEqual(a0[0].postSlot, a0[1].postSlot);
+  assert.equal(vipSlotFor(new Date('2026-12-16T08:54:00Z')).asset, 'XAUUSD');
+  assert.deepEqual(vipAttemptsFor(new Date('2026-12-16T08:55:00Z')), []);
+  assert.equal(vipSlotFor(new Date('2026-12-16T08:55:00Z')), null);
+  assert.deepEqual(vipAttemptsFor(new Date('2026-12-16T22:05:00Z'))
+    .map((x) => x.asset), ['XAUUSD', 'BTCUSD']);
+  assert.deepEqual(vipAttemptsFor(new Date('2026-12-16T22:55:00Z')), []);
+  // BTC à noite/madrugada: uma tentativa só.
+  assert.deepEqual(vipAttemptsFor(new Date('2026-12-16T23:05:00Z'))
+    .map((x) => `${x.asset} ${x.timeframe}`), ['BTCUSD 30m']);
+  const dawn = vipAttemptsFor(new Date('2026-12-17T03:05:00Z'));
+  assert.deepEqual(dawn.map((x) => `${x.asset} ${x.timeframe}`), ['BTCUSD 1h']);
+  assert.equal(dawn[0].day, '2026-12-17');
   assert.equal(vipSlotFor(new Date('2026-12-17T07:54:00Z')).time, '07:00');
-  assert.equal(vipSlotFor(new Date('2026-12-17T07:54:00Z')).asset, 'BTCUSD');
-  // Fim de semana: horários do ouro passam a BTC (ouro fechado).
-  const sat = vipSlotFor(new Date('2026-12-19T08:05:00Z')); // sábado
-  assert.equal(sat.asset, 'BTCUSD'); assert.equal(sat.goldClosed, true);
-  const sun = vipSlotFor(new Date('2026-12-20T22:05:00Z')); // domingo
-  assert.equal(sun.asset, 'BTCUSD');
-  // Sexta às 22:00 Lisboa = 17:00 Nova Iorque: ouro já fechou → BTC.
-  assert.equal(vipSlotFor(new Date('2026-12-18T22:05:00Z')).asset, 'BTCUSD');
-  // Segunda de manhã o ouro volta.
-  assert.equal(vipSlotFor(new Date('2026-12-21T08:05:00Z')).asset, 'XAUUSD');
+  // Fim de semana: só BTC, mesmo nas janelas diurnas.
+  const sat = vipAttemptsFor(new Date('2026-12-19T08:05:00Z')); // sábado
+  assert.deepEqual(sat.map((x) => x.asset), ['BTCUSD']);
+  assert.equal(sat[0].goldClosed, true);
+  assert.deepEqual(vipAttemptsFor(new Date('2026-12-20T22:05:00Z'))
+    .map((x) => x.asset), ['BTCUSD']);
+  // Sexta às 22:00 Lisboa = 17:00 Nova Iorque: ouro já fechou → só BTC.
+  assert.deepEqual(vipAttemptsFor(new Date('2026-12-18T22:05:00Z'))
+    .map((x) => x.asset), ['BTCUSD']);
+  // Segunda de manhã o ouro volta (dois ativos).
+  assert.equal(vipAttemptsFor(new Date('2026-12-21T08:05:00Z')).length, 2);
   // Verão (WEST, UTC+1): 07:05Z = 08:05 em Lisboa; 22:05Z = 23:05 (BTC).
-  assert.equal(vipSlotFor(new Date('2026-07-16T07:05:00Z')).index, 0);
-  assert.equal(vipSlotFor(new Date('2026-07-16T22:05:00Z')).asset, 'BTCUSD');
+  assert.equal(vipAttemptsFor(new Date('2026-07-16T07:05:00Z')).length, 2);
+  assert.deepEqual(vipAttemptsFor(new Date('2026-07-16T22:05:00Z'))
+    .map((x) => x.asset), ['BTCUSD']);
 });
 
 test('sem TELEGRAM_VIP_CHANNEL_ID (ou sem token) fica desligado sem chamar a API', async () => {
@@ -179,22 +183,24 @@ test('convite único: member_limit=1, guardado e legível para o dashboard', asy
 
 test('publicação VIP deduplicada: mesmo horário não repete, horário seguinte publica', async () => {
   let n = 0;
-  const { vip, bot } = makeVip({ getSignal: async () => {
+  const { vip, bot } = makeVip({ getSignal: async (asset, timeframe) => {
     const base = fakeSignal(`SIG-${++n}`); const off = (n - 1) * 40;
-    return { ...base, entry: base.entry + off, stopLoss: base.stopLoss + off,
+    return { ...base, asset, timeframe, entry: base.entry + off, stopLoss: base.stopLoss + off,
              takeProfit1: base.takeProfit1 + off,
              takeProfit2: base.takeProfit2 + off,
              takeProfit3: base.takeProfit3 + off };
   } });
   const first = await vip.publishDue(new Date('2026-12-16T08:05:00Z'));
   assert.equal(first.posted, true);
+  assert.equal(first.postedCount, 2); // ouro + BTC na mesma janela
   const again = await vip.publishDue(new Date('2026-12-16T08:40:00Z'));
   assert.equal(again.skipped, 'already-posted');
   const next = await vip.publishDue(new Date('2026-12-16T09:05:00Z'));
   assert.equal(next.posted, true);
+  assert.equal(next.postedCount, 2);
 
   const sends = bot.calls.filter((c) => c.method === 'sendMessage');
-  assert.equal(sends.length, 2);
+  assert.equal(sends.length, 4);
   for (const s of sends) {
     assert.equal(s.payload.chat_id, Number(CHANNEL_ID)); // privado, nunca o público
     assert.match(s.payload.text, /BLACK DIAMOND 5\.0 VIP/);
@@ -218,7 +224,7 @@ test('fonte indisponível não publica sinal inventado; recupera na mesma janela
   assert.equal(r2.posted, true);
 });
 
-test('como no início: sinal fraco (confiança 53) fica retido sem reclamar o horário; bom no mesmo horário publica', async () => {
+test('VIP entrada cedo: sinal fraco (confiança 53) fica retido sem reclamar o horário; bom no mesmo horário publica', async () => {
   const weak = { ...fakeSignal('XAUUSD-30m-9-SELL'), direction: 'SELL',
     confidenceScore: 53, score: -6,
     indicators: { ema9: 2660, ema21: 2655, ema50: 2640, rsi: 51.4, macdHist: 0.3,
@@ -236,26 +242,28 @@ test('como no início: sinal fraco (confiança 53) fica retido sem reclamar o ho
   const posted = await vip.publishDue(new Date('2026-12-16T08:20:00Z'));
   assert.equal(posted.posted, true);
   const sends = bot.calls.filter((c) => c.method === 'sendMessage');
-  assert.equal(sends.length, 1);
-  assert.match(sends[0].payload.text, /Sinal decente/);
+  assert.equal(sends.length, 1); // 2.ª tentativa: mesmo sinal, duplicado
+  assert.match(sends[0].payload.text, /VIP entrada cedo: até 10 a decorrer/);
 });
 
-test('como no início: confiança 58/score 15 passa; EMA/checklist/estrutura não vetam', async () => {
-  assert.equal(VIP_MIN_CONFIDENCE, 58);
-  assert.equal(VIP_MIN_SCORE, 15);
-  const moderate = { ...fakeSignal('SIG-MODERADO'), confidenceScore: 58, score: 15,
+test('VIP entrada cedo: confiança 62 passa, 61 fica retido; checklist 3/6 chega', async () => {
+  assert.equal(VIP_MIN_CONFIDENCE, 62);
+  assert.equal(VIP_MIN_SCORE, 18);
+  const moderate = { ...fakeSignal('SIG-MODERADO'), confidenceScore: 62, score: 24,
+    checklistSummary: { favorable: 3, against: 2, neutral: 1 },
     indicators: { ema9: 2649, ema21: 2645, ema50: 2640, rsi: 55, macdHist: 0.4,
                   structure: 'Mista / transição (possível CHOCH a vigiar)' } };
   assert.deepEqual(assessVipMoment(moderate), { ok: true, reasons: [] });
-  // Estrutura a favor chega mesmo com MACD contra.
-  const byStructure = { ...moderate, id: 'SIG-ESTRUTURA',
-    indicators: { ...moderate.indicators, macdHist: -0.2, structure: 'Bullish HH/HL' } };
+  assert.equal(assessVipMoment({ ...moderate, confidenceScore: 61, score: 22 }).ok, false);
+  // Estrutura a favor chega mesmo com confluência fraca (regra OU).
+  const byStructure = { ...moderate, id: 'SIG-ESTRUTURA', entry: 2639,
+    indicators: { ...moderate.indicators, rsi: 45, macdHist: -0.2, structure: 'Bullish HH/HL' } };
   assert.equal(assessVipMoment(byStructure).ok, true);
   const { vip } = makeVip({ getSignal: async () => moderate });
   assert.equal((await vip.publishDue(new Date('2026-12-16T08:05:00Z'))).posted, true);
 });
 
-test('como no início: sem tendência EMA passa; RSI extremo ou sem confiança não', async () => {
+test('VIP entrada cedo: sem tendência EMA passa; RSI extremo ou sem confiança não', async () => {
   const noTrend = { ...fakeSignal('SIG-SEM-TENDENCIA'), confidenceScore: 90, score: 80,
     indicators: { ema9: 2630, ema21: 2645, ema50: 2655, rsi: 58, macdHist: 1.2,
                   structure: 'Bullish HH/HL' } };
@@ -279,8 +287,8 @@ test('como no início: sem tendência EMA passa; RSI extremo ou sem confiança n
 });
 
 test('profissional: BUY com RSI 72.1 fica retido; após pullback (RSI 68) publica na mesma janela', async () => {
-  assert.equal(VIP_RSI_BUY_MAX, 70);
-  assert.equal(VIP_RSI_SELL_MIN, 30);
+  assert.equal(VIP_RSI_BUY_MIN, 35); assert.equal(VIP_RSI_BUY_MAX, 68);
+  assert.equal(VIP_RSI_SELL_MIN, 32); assert.equal(VIP_RSI_SELL_MAX, 65);
   // Operação real das 05:00 de 17/12/2026: BTC 30m BUY, RSI 72.1,
   // estrutura bullish + FVG — antes abria, agora espera pullback.
   const late = { ...fakeSignal('BTCUSD-30m-0500-BUY'), asset: 'BTCUSD',
@@ -295,7 +303,7 @@ test('profissional: BUY com RSI 72.1 fica retido; após pullback (RSI 68) public
               'Fair Value Gap bullish recente'] };
   const held = assessVipMoment(late);
   assert.equal(held.ok, false);
-  assert.match(held.reasons.join(';'), /RSI 72\.1 acima de 70/);
+  assert.match(held.reasons.join(';'), /RSI 72\.1 acima de 68/);
   let signal = late;
   const { vip, bot } = makeVip({ getSignal: async () => signal });
   const r1 = await vip.publishDue(new Date('2026-12-17T05:05:00Z'));
@@ -307,13 +315,18 @@ test('profissional: BUY com RSI 72.1 fica retido; após pullback (RSI 68) public
   assert.equal(assessVipMoment(signal).ok, true);
   const r2 = await vip.publishDue(new Date('2026-12-17T05:20:00Z'));
   assert.equal(r2.posted, true);
-  // Limites simétricos: BUY RSI 70 passa, SELL RSI 30 passa, SELL 29 não.
-  const buy70 = { ...fakeSignal('SIG-BUY70'),
-    indicators: { ...fakeSignal().indicators, rsi: 70 } };
-  assert.equal(assessVipMoment(buy70).ok, true);
+  // Limites entrada cedo: BUY RSI 68 passa, 69 não; SELL RSI 32 passa, 31 não.
+  const buy68 = { ...fakeSignal('SIG-BUY68'),
+    indicators: { ...fakeSignal().indicators, rsi: 68 } };
+  assert.equal(assessVipMoment(buy68).ok, true);
+  assert.equal(assessVipMoment({ ...buy68,
+    indicators: { ...buy68.indicators, rsi: 69 } }).ok, false);
   const sellBase = { ...fakeSignal('SIG-SELL'), direction: 'SELL',
+    checklist: { trend: 'bearish', momentum: 'bearish', volatility: 'bearish',
+                 volume: 'neutral', levels: 'bearish', structure: 'bearish' },
+    checklistSummary: { favorable: 5, against: 0, neutral: 1 },
     entry: 2650.5, stopLoss: 2660.9, takeProfit1: 2640.1,
-    indicators: { ema9: 2652, ema21: 2656, ema50: 2662, rsi: 30,
+    indicators: { ema9: 2652, ema21: 2656, ema50: 2662, rsi: 32,
                   macdHist: -1.2, atr: 6.5, ema21DistanceAtr: -0.85,
                   candleBodyAtr: -0.3, structure: 'Bearish LH/LL' },
     higherTimeframe: { timeframe: '4h', trend: 'bearish' },
@@ -322,21 +335,27 @@ test('profissional: BUY com RSI 72.1 fica retido; após pullback (RSI 68) public
               'MACD abaixo da linha de sinal',
               'Estrutura bearish: máximos e mínimos descendentes (LH/LL)'] };
   assert.equal(assessVipMoment(sellBase).ok, true);
-  const sell29 = { ...sellBase, indicators: { ...sellBase.indicators, rsi: 29 } };
-  assert.equal(assessVipMoment(sell29).ok, false);
+  const sell31 = { ...sellBase, indicators: { ...sellBase.indicators, rsi: 31 } };
+  assert.equal(assessVipMoment(sell31).ok, false);
 });
 
-test('segurança: esticado e HTF contra travam; estrutura/vela contra já não vetam', async () => {
+test('segurança: esticado, HTF contra e estrutura contra travam; vela contra não veta sozinha', async () => {
   const base = fakeSignal('SIG-PRO');
+  assert.equal(VIP_MAX_EMA21_EXTENSION_ATR, 2.0);
   const stretched = { ...base,
-    indicators: { ...base.indicators, ema21DistanceAtr: 2.6 } };
-  assert.match(assessVipMoment(stretched).reasons.join(';'), /esticado/);
+    indicators: { ...base.indicators, ema21DistanceAtr: 2.1 } };
+  assert.equal(assessVipMoment(stretched).ok, false);
+  assert.match(assessVipMoment(stretched).reasons.join(';'), /esticado 2\.1× ATR/);
+  const early = { ...base,
+    indicators: { ...base.indicators, ema21DistanceAtr: 1.9 } };
+  assert.equal(assessVipMoment(early).ok, true); // 1,9× ainda é cedo
   const atLimit = { ...base,
-    indicators: { ...base.indicators, ema21DistanceAtr: 2.5 } };
+    indicators: { ...base.indicators, ema21DistanceAtr: 2.0 } };
   assert.equal(assessVipMoment(atLimit).ok, true);
   const against = { ...base,
     indicators: { ...base.indicators, structure: 'Bearish LH/LL', bos: 'bearish' } };
-  assert.equal(assessVipMoment(against).ok, true); // estrutura fica no score
+  assert.equal(assessVipMoment(against).ok, false); // estrutura contra veta no VIP entrada cedo
+  assert.match(assessVipMoment(against).reasons.join(';'), /estrutura contra/);
   const htfAgainst = { ...base,
     higherTimeframe: { timeframe: '4h', trend: 'bearish' } };
   assert.match(assessVipMoment(htfAgainst).reasons.join(';'), /timeframe maior \(4h\) contra/);
@@ -354,29 +373,35 @@ test('segurança: esticado e HTF contra travam; estrutura/vela contra já não v
   assert.equal(assessVipMoment(candleAgainst).ok, true);
 });
 
-test('como no início: confluência fraca passa; confiança coerente continua exigida', async () => {
+test('VIP entrada cedo: confluência fraca sem estrutura fica retida; confiança coerente exigida', async () => {
   const base = fakeSignal('SIG-CONF');
   // Só MACD a favor: estrutura mista, RSI 45 (sem momentum), preço
   // abaixo da EMA50 — confluência 1/4 fica retida.
   const weakConf = { ...base, entry: 2639,
+    checklist: { ...base.checklist, structure: 'neutral' },
+    checklistSummary: { favorable: 3, against: 2, neutral: 1 },
     indicators: { ...base.indicators, rsi: 45,
                   structure: 'Mista / transição (possível CHOCH a vigiar)' },
     reasons: ['EMA 9 > 21 > 50 (tendência de alta)',
               'MACD acima da linha de sinal', 'RSI 45'] };
-  assert.equal(assessVipMoment(weakConf).ok, true); // confluência já não veta
+  assert.equal(assessVipMoment(weakConf).ok, false); // 1/4 sem estrutura a favor
+  assert.match(assessVipMoment(weakConf).reasons.join(';'), /confluência 1\/4/);
   // Confiança inflacionada (90 com score 30) não passa.
   const inflated = { ...base, confidenceScore: 90, score: 30 };
   assert.match(assessVipMoment(inflated).reasons.join(';'), /incoerente/);
-  // Score 20 coerente (conf. 60) passa; abaixo de 15 fica retido.
-  assert.equal(assessVipMoment({ ...base, confidenceScore: 60, score: 20 }).ok, true);
-  assert.equal(assessVipMoment({ ...base, confidenceScore: 57, score: 14 }).ok, false);
+  // Conf. 62/score 24 coerente passa; conf. 60 fica retida.
+  assert.equal(assessVipMoment({ ...base, confidenceScore: 62, score: 24 }).ok, true);
+  assert.equal(assessVipMoment({ ...base, confidenceScore: 60, score: 20 }).ok, false);
 });
 
-test('profissional: exposição ativa — oposta em <4h e duplicada em <2h no mesmo sítio travam', async () => {
+test('exposição ativa: duplicado ativo+timeframe+direção trava; oposta mesmo timeframe <4h trava', async () => {
   const at = new Date('2026-12-16T10:05:00Z');
-  const activeBuy = [{ asset: 'XAUUSD', direction: 'BUY', entry: 2650.5,
+  const activeBuy = [{ asset: 'XAUUSD', timeframe: '30m', direction: 'BUY', entry: 2650.5,
                        created_at: '2026-12-16T08:05:00.000Z' }];
   const sell = { ...fakeSignal('SIG-OPP'), direction: 'SELL', score: -60,
+    checklist: { trend: 'bearish', momentum: 'bearish', volatility: 'bearish',
+                 volume: 'neutral', levels: 'bearish', structure: 'bearish' },
+    checklistSummary: { favorable: 5, against: 0, neutral: 1 },
     indicators: { ema9: 2652, ema21: 2656, ema50: 2662, rsi: 42,
                   macdHist: -1.2, atr: 6.5, ema21DistanceAtr: -0.85,
                   candleBodyAtr: -0.3, structure: 'Bearish LH/LL' },
@@ -388,16 +413,24 @@ test('profissional: exposição ativa — oposta em <4h e duplicada em <2h no me
   // 4h depois já pode abrir oposta.
   assert.equal(assessActiveExposure(sell, activeBuy,
     new Date('2026-12-16T12:05:00Z')).ok, true);
-  // Mesma direção, mesmo sítio, 1h depois: duplicar risco trava.
+  // Mesma operação ativa ativo+timeframe+direção: duplicado trava
+  // sempre, mesmo com a entrada já afastada.
   const dup = fakeSignal('SIG-DUP2');
-  assert.equal(assessActiveExposure(dup, activeBuy,
-    new Date('2026-12-16T09:05:00Z')).ok, false);
-  // Entrada já afastada >1R é setup novo.
+  const dupResult = assessActiveExposure(dup, activeBuy,
+    new Date('2026-12-16T09:05:00Z'));
+  assert.equal(dupResult.ok, false);
+  assert.match(dupResult.reasons.join(';'), /não duplicar/);
   const moved = { ...dup, entry: 2675, stopLoss: 2664.6 };
   assert.equal(assessActiveExposure(moved, activeBuy,
+    new Date('2026-12-16T20:05:00Z')).ok, false);
+  // Timeframe diferente do mesmo ativo/direção pode coexistir (é assim
+  // que se acumula até 10), dentro dos tetos globais.
+  assert.equal(assessActiveExposure({ ...dup, timeframe: '1h' }, activeBuy,
     new Date('2026-12-16T09:05:00Z')).ok, true);
-  // Integração: publica às 08:00, duplicada às 09:00 fica retida sem
-  // reclamar o horário, oposta às 12:00 (4h depois) publica.
+  // Oposta em timeframe diferente também não é contradição do mesmo gráfico.
+  assert.equal(assessActiveExposure({ ...sell, timeframe: '1h' }, activeBuy, at).ok, true);
+  // Integração: publica às 08:00, duplicada ativa às 09:00 fica retida
+  // sem reclamar a tentativa, oposta às 12:00 (4h depois) publica.
   let signal = { ...fakeSignal('SIG-EXP-1'),
                  createdAt: '2026-12-16T08:05:00.000Z' };
   const { vip, bot } = makeVip({ getSignal: async () => signal });
@@ -562,13 +595,16 @@ test('publicar guarda a operação; TP1→TP2→TP3 avisos únicos com reply e f
 
   // Salto direto para lá do TP3: TP2, TP3 e fecho, por ordem.
   priceRef.price = 2690;
-  assert.equal((await vip.monitorTrades(WED)).alerts, 3);
+  assert.equal((await vip.monitorTrades(WED)).alerts, 4); // TP2+TP3+espera+imagem encerrada
   const texts = sends(bot).slice(-3).map((c) => c.payload.text);
   assert.match(texts[0], /TP2 atingido/);
   assert.match(texts[1], /TP3 atingido/);
   assert.match(texts[2], /⏳ À espera do próximo sinal\./);
   assert.ok(!/sinal forte|qualidade acima/i.test(texts[2]));
   assert.equal((await q("SELECT status FROM telegram_vip_trades"))[0].status, 'CLOSED');
+  assert.match(photos(bot).at(-1).payload.caption, /Operação encerrada.*Ganhámos/);
+  assert.match(photos(bot).at(-1).payload.caption, /TP atingidos: <b>TP1 \+ TP2 \+ TP3<\/b>/);
+  assert.match(photos(bot).at(-1).payload.caption, /Resultado: <b>\+2\.00R<\/b>/);
 
   // Reinício (nova instância, mesma BD): nada duplica.
   const bot2 = mockBotApi();
@@ -587,15 +623,20 @@ test('SL fecha a operação (long e short) com aviso e espera de novo sinal', as
   const { vip, bot, q } = makeVipWithPrice(priceRef);
   await vip.publishDue(WED);
   priceRef.price = 2639; // abaixo do SL 2640.1
-  assert.equal((await vip.monitorTrades(WED)).alerts, 2);
+  assert.equal((await vip.monitorTrades(WED)).alerts, 3); // SL+espera+imagem encerrada
   const texts = sends(bot).slice(-2).map((c) => c.payload.text);
   assert.match(texts[0], /SL atingido/);
   assert.match(texts[1], /À espera do próximo sinal/);
+  assert.match(photos(bot).at(-1).payload.caption, /Operação encerrada.*Perdemos/);
+  assert.match(photos(bot).at(-1).payload.caption, /Resultado: <b>-1\.00R<\/b>/);
   assert.equal((await q("SELECT status,sl_hit FROM telegram_vip_trades"))[0].status, 'CLOSED');
   assert.equal((await vip.monitorTrades(WED)).alerts, 0);
 
   // Short: TP é para baixo, SL para cima.
   const short = { ...fakeSignal('BTCUSD-30m-1-SELL'), asset: 'BTCUSD', direction: 'SELL',
+    checklist: { trend: 'bearish', momentum: 'bearish', volatility: 'bearish',
+                 volume: 'neutral', levels: 'bearish', structure: 'bearish' },
+    checklistSummary: { favorable: 5, against: 0, neutral: 1 },
     entry: 90000, stopLoss: 91000, takeProfit1: 89000, takeProfit2: 88000, takeProfit3: 87000,
     score: -60,
     indicators: { ema9: 90100, ema21: 90500, ema50: 91000, rsi: 42, macdHist: -25,
@@ -611,7 +652,7 @@ test('SL fecha a operação (long e short) com aviso e espera de novo sinal', as
   assert.equal((await m2.vip.monitorTrades(WED)).alerts, 1);
   assert.match(sends(m2.bot).at(-1).payload.text, /TP1 atingido/);
   pr2.price = 91100;
-  assert.equal((await m2.vip.monitorTrades(WED)).alerts, 2);
+  assert.equal((await m2.vip.monitorTrades(WED)).alerts, 3); // BE+espera+imagem encerrada
   // 5.0: TP1 já tinha movido o stop para breakeven — fecha BE, não SL.
   assert.match(sends(m2.bot).at(-2).payload.text, /Breakeven atingido/);
 });
@@ -624,7 +665,7 @@ test('fonte indisponível não dispara TP/SL; recupera no ciclo seguinte', async
   assert.equal((await vip.monitorTrades(WED)).alerts, 0);
   assert.equal(sends(bot).length, 1); // só a abertura
   priceRef.fail = false;
-  assert.equal((await vip.monitorTrades(WED)).alerts, 4); // TP1+TP2+TP3+fecho
+  assert.equal((await vip.monitorTrades(WED)).alerts, 5); // TP1+TP2+TP3+espera+imagem encerrada
 });
 
 test('ouro fechado ao fim de semana não dispara; BTC 24/7 dispara', async () => {
@@ -640,7 +681,7 @@ test('ouro fechado ao fim de semana não dispara; BTC 24/7 dispara', async () =>
   const sat = new Date('2026-12-19T12:00:00Z');
   assert.equal((await vip.monitorTrades(sat)).alerts, 0);
   assert.equal(sends(bot).length, 1);
-  assert.equal((await vip.monitorTrades(WED)).alerts, 4); // reabre e avisa
+  assert.equal((await vip.monitorTrades(WED)).alerts, 5); // reabre e avisa + imagem encerrada
 });
 
 test('sem canal/token a monitorização fica desligada sem chamar a API', async () => {
@@ -712,8 +753,8 @@ test('foto do gráfico real na abertura e no fecho TP3, uma vez cada, com reply'
   assert.deepEqual([...pngHead], [137, 80, 78, 71, 13, 10, 26, 10]);
 
   priceRef.price = 2690; // salto para lá do TP3
-  assert.equal((await vip.monitorTrades(WED)).alerts, 5); // TP1+TP2+TP3+espera+foto
-  assert.equal(photos(bot).length, 2);
+  assert.equal((await vip.monitorTrades(WED)).alerts, 6); // TP1+TP2+TP3+espera+foto COMPLETO+imagem encerrada
+  assert.equal(photos(bot).length, 3); // abertura + COMPLETO + encerrada
   const closing = photos(bot)[1].payload;
   assert.match(closing.caption, /Gráfico real do fecho \(✅ TP3\)/);
   assert.match(closing.caption, /COMPLETO/);
@@ -721,10 +762,16 @@ test('foto do gráfico real na abertura e no fecho TP3, uma vez cada, com reply'
   assert.match(closing.caption, /Velas reais: Binance pública/);
   assert.equal(Number(closing.reply_to_message_id), 1);
   assert.equal((await q('SELECT chart_sent FROM telegram_vip_trades'))[0].chart_sent, 1);
+  const resultImg = photos(bot)[2].payload;
+  assert.match(resultImg.caption, /Operação encerrada.*Ganhámos/);
+  assert.match(resultImg.caption, /Fecho <b>2690\.00<\/b>/);
+  assert.match(resultImg.caption, /Resultado: <b>\+2\.00R<\/b>/);
+  assert.equal(Number(resultImg.reply_to_message_id), 1);
+  assert.equal((await q('SELECT result_image_sent FROM telegram_vip_trades'))[0].result_image_sent, 1);
 
-  // Reinício/monitor outra vez: foto do fecho não duplica.
+  // Reinício/monitor outra vez: fotos do fecho não duplicam.
   assert.equal((await vip.monitorTrades(WED)).alerts, 0);
-  assert.equal(photos(bot).length, 2);
+  assert.equal(photos(bot).length, 3);
 });
 
 test('foto do fecho SL: fonte de velas falha, tenta no ciclo seguinte sem duplicar avisos', async () => {
@@ -741,20 +788,22 @@ test('foto do fecho SL: fonte de velas falha, tenta no ciclo seguinte sem duplic
 
   candlesFail = true;
   priceRef.price = 2639; // SL
-  assert.equal((await vip.monitorTrades(WED)).alerts, 2); // SL + espera, sem foto
-  assert.equal(photos(bot).length, 1);
-  const row = (await q('SELECT status,chart_sent FROM telegram_vip_trades'))[0];
+  assert.equal((await vip.monitorTrades(WED)).alerts, 3); // SL + espera + imagem encerrada (sem velas), sem foto COMPLETO
+  assert.equal(photos(bot).length, 2); // abertura + encerrada
+  assert.match(photos(bot)[1].payload.caption, /Operação encerrada.*Perdemos/);
+  const row = (await q('SELECT status,chart_sent,result_image_sent FROM telegram_vip_trades'))[0];
   assert.equal(row.status, 'CLOSED');
   assert.equal(row.chart_sent, 0);
+  assert.equal(row.result_image_sent, 1);
 
   candlesFail = false;
-  assert.equal((await vip.monitorTrades(WED)).alerts, 1); // só a foto
-  assert.equal(photos(bot).length, 2);
-  assert.match(photos(bot)[1].payload.caption, /Gráfico real do fecho \(🛑 SL\)/);
-  assert.match(photos(bot)[1].payload.caption, /COMPLETO/);
-  assert.match(photos(bot)[1].payload.caption, /zona vermelha/);
+  assert.equal((await vip.monitorTrades(WED)).alerts, 1); // só a foto COMPLETO em retry
+  assert.equal(photos(bot).length, 3);
+  assert.match(photos(bot)[2].payload.caption, /Gráfico real do fecho \(🛑 SL\)/);
+  assert.match(photos(bot)[2].payload.caption, /COMPLETO/);
+  assert.match(photos(bot)[2].payload.caption, /zona vermelha/);
   assert.equal((await vip.monitorTrades(WED)).alerts, 0);
-  assert.equal(photos(bot).length, 2);
+  assert.equal(photos(bot).length, 3);
 });
 
 test('operação antiga ainda ativa (chart_sent=1 herdado) recebe foto do fecho', async () => {
@@ -776,8 +825,8 @@ test('operação antiga ainda ativa (chart_sent=1 herdado) recebe foto do fecho'
   await q('UPDATE telegram_vip_trades SET chart_sent=1'); // estado antigo
   const vip2 = createTelegramVip(opts); // reinício com a correção
   priceRef.price = 2690; // TP3
-  assert.equal((await vip2.monitorTrades(WED)).alerts, 5); // TP1+TP2+TP3+espera+foto
-  assert.equal(photos(bot).length, 2); // abertura + fecho
+  assert.equal((await vip2.monitorTrades(WED)).alerts, 6); // TP1+TP2+TP3+espera+foto COMPLETO+imagem encerrada
+  assert.equal(photos(bot).length, 3); // abertura + COMPLETO + encerrada
   assert.match(photos(bot)[1].payload.caption, /Gráfico real do fecho/);
 });
 
@@ -811,12 +860,14 @@ test('BTC publica à noite (24h) e o limite de 15/dia no total é respeitado', a
   assert.match(sends(bot).at(-1).payload.text, /sinal 1\/15/);
   assert.match(sends(bot).at(-1).payload.text, /BTC\/USD/);
 
-  // Dia seguinte cheio: 15 publicados 08:00–22:00, às 23:00 já não sai
-  // (BTC 24h tenta, mas o total do dia fica nos 15 prometidos).
+  // Dia seguinte cheio: dois ativos por janela diurna até bater o teto
+  // de 15 publicados (08:00–14:00 = 14, às 15:00 sai o 15.º e a outra
+  // tentativa já fica no limite); depois já não sai mais nesse dia.
   for (let h = 8; h <= 22; h++) {
     const r = await vip.publishDue(new Date(`2026-12-18T${String(h).padStart(2, '0')}:05:00Z`));
-    assert.equal(r.posted, true, `slot ${h}:00`);
-    // Operações anteriores fecham entretanto (teto 5.0 de abertas é
+    if (h <= 15) assert.equal(r.posted, true, `janela ${h}:00`);
+    else assert.equal(r.skipped, 'daily-limit', `janela ${h}:00`);
+    // Operações anteriores fecham entretanto (teto de abertas é
     // separado do limite de 15 publicações/dia).
     await q("UPDATE telegram_vip_trades SET status='CLOSED', closed_at='2026-12-18T00:00:00.000Z'");
   }
@@ -827,7 +878,7 @@ test('BTC publica à noite (24h) e o limite de 15/dia no total é respeitado', a
 });
 
 
-test('como no início: nível colado trava; lateral, volume e checklist não vetam', () => {
+test('VIP entrada cedo: nível colado e checklist fraco travam; lateral e volume não vetam', () => {
   const base = fakeSignal();
   const withInd = (extra) => ({ ...base,
     indicators: { ...base.indicators, ...extra },
@@ -845,7 +896,9 @@ test('como no início: nível colado trava; lateral, volume e checklist não vet
   assert.equal(assessVipMoment({ ...withInd({
     volumeReliable: true, volumeRatio: 0.1, mfi: 95 }), asset: 'BTCUSD' }).ok, true);
   assert.equal(assessVipMoment({ ...withInd({}),
-    checklistSummary: { favorable: 2, against: 3, neutral: 1 } }).ok, true);
+    checklistSummary: { favorable: 3, against: 2, neutral: 1 } }).ok, true);
+  assert.equal(assessVipMoment({ ...withInd({}),
+    checklistSummary: { favorable: 2, against: 3, neutral: 1 } }).ok, false);
 });
 
 test('5.0: exposição global, circuit breaker e journal', () => {
@@ -882,14 +935,18 @@ test('5.0: TP1 move stop para breakeven e fecha BE, sem duplicar', async () => {
   assert.equal((await vip.monitorTrades(WED)).alerts, 1); // TP1
   assert.match(sends(bot).at(-1).payload.text, /breakeven/i);
   price = 2650; // volta à entrada (2650.5)
-  assert.equal((await vip.monitorTrades(WED)).alerts, 3); // BE + espera + foto COMPLETO
+  assert.equal((await vip.monitorTrades(WED)).alerts, 4); // BE + espera + foto COMPLETO + imagem encerrada
   assert.match(sends(bot).at(-2).payload.text, /Breakeven atingido/);
   assert.match(sends(bot).at(-1).payload.text, /Breakeven/);
-  assert.equal(photos(bot).length, 2);
+  assert.equal(photos(bot).length, 3);
   assert.match(photos(bot)[1].payload.caption, /Gráfico real do fecho \(🛡️ Breakeven\)/);
   assert.match(photos(bot)[1].payload.caption, /COMPLETO/);
+  // R positivo da parcial TP1: ganhámos, com o resto em breakeven explicado.
+  assert.match(photos(bot)[2].payload.caption, /Operação encerrada.*Ganhámos/);
+  assert.match(photos(bot)[2].payload.caption, /resto fechou no breakeven/);
+  assert.match(photos(bot)[2].payload.caption, /Resultado: <b>\+0\.33R<\/b>/);
   assert.equal((await vip.monitorTrades(WED)).alerts, 0);
-  assert.equal(photos(bot).length, 2);
+  assert.equal(photos(bot).length, 3);
   const stats = await vip.getStats();
   assert.equal(stats.BE, 1);
   assert.equal(stats.avgResultR, 0.33);
@@ -902,8 +959,11 @@ test('5.0: TP2 protege stop no TP1 e fecha TRAIL', async () => {
   assert.equal((await vip.monitorTrades(WED)).alerts, 2); // TP1+TP2
   assert.match(sends(bot).at(-1).payload.text, /stop protegido no TP1/i);
   price = 2660; // volta abaixo do TP1 (2660.9)
-  assert.equal((await vip.monitorTrades(WED)).alerts, 2); // TRAIL + espera
+  assert.equal((await vip.monitorTrades(WED)).alerts, 3); // TRAIL + espera + imagem encerrada
   assert.match(sends(bot).at(-2).payload.text, /Stop protegido atingido/);
+  assert.match(photos(bot).at(-1).payload.caption, /Operação encerrada.*Ganhámos/);
+  assert.match(photos(bot).at(-1).payload.caption, /TP atingidos: <b>TP1 \+ TP2<\/b>/);
+  assert.match(photos(bot).at(-1).payload.caption, /Resultado: <b>\+1\.33R<\/b>/);
   const stats = await vip.getStats();
   assert.equal(stats.TRAIL, 1);
   assert.equal(stats.avgResultR, 1.33);
@@ -940,19 +1000,20 @@ test('calibração 17/12: timeframe maior graduado, volume do ouro sem veto, est
   // Mensagem honesta: mostra o 4h contra fraco e a fasquia de confiança.
   const msg = formatVipSignal(h0800, { time: '08:00', signalNumber: 3 });
   assert.match(msg, /Timeframe maior \(4h\): tendência de baixa \(score -16\)/);
-  assert.match(msg, /contra fraco \(não veta; só o contra forte trava\)/);
+  assert.match(msg, /contra fraco \(só passa com confiança >= 75\)/);
 
   // 09:30 BTC BUY conf. 80: 4h contra fraco (-26) passa nesta trava.
   const h0930 = { ...base, asset: 'BTCUSD', higherTimeframe: htf(-26) };
   assert.equal(assessVipMoment(h0930).ok, true);
 
-  // HTF contra fraco já não exige confiança 75: conf. 70 passa.
+  // HTF contra fraco exige confiança >= 75: conf. 70 retém, 75 passa.
   const weakConf = { ...base, confidenceScore: 70, score: 40,
     higherTimeframe: htf(-16) };
-  assert.equal(assessVipMoment(weakConf).ok, true);
+  assert.equal(assessVipMoment(weakConf).ok, false);
+  assert.equal(assessVipMoment({ ...weakConf, confidenceScore: 75, score: 50 }).ok, true);
 
   // Fronteiras: -39 passa; -40 trava mesmo com conf. 90.
-  assert.equal(assessVipMoment({ ...base, confidenceScore: 58, score: 15,
+  assert.equal(assessVipMoment({ ...base, confidenceScore: 75, score: 50,
     higherTimeframe: htf(-39) }).ok, true);
   assert.equal(assessVipMoment({ ...base, confidenceScore: 90, score: 80,
     higherTimeframe: htf(-40) }).ok, false);
@@ -963,6 +1024,9 @@ test('calibração 17/12: timeframe maior graduado, volume do ouro sem veto, est
 
   // Espelho SELL: 4h bullish fraco passa com conf. forte, forte trava.
   const sell = { ...base, direction: 'SELL', score: -60,
+    checklist: { trend: 'bearish', momentum: 'bearish', volatility: 'bearish',
+                 volume: 'neutral', levels: 'bearish', structure: 'bearish' },
+    checklistSummary: { favorable: 5, against: 0, neutral: 1 },
     indicators: { ema9: 2652, ema21: 2656, ema50: 2662, rsi: 42,
                   macdHist: -1.2, atr: 6.5, ema21DistanceAtr: -0.85,
                   candleBodyAtr: -0.3, structure: 'Bearish LH/LL' },
@@ -990,11 +1054,13 @@ test('calibração 17/12: timeframe maior graduado, volume do ouro sem veto, est
     reasons: [...sell.reasons, 'Break of Structure (BOS) bearish',
               'Order Block bullish recente'] };
   assert.equal(assessVipMoment(bosObSell).ok, true);
-  // Estrutura contra real já não veta sozinha (fica no score/razões).
+  // Estrutura contra real veta no VIP entrada cedo.
   const realAgainst = { ...base,
+    checklist: { ...base.checklist, structure: 'bearish' },
+    checklistSummary: { favorable: 3, against: 1, neutral: 2 },
     indicators: { ...base.indicators, structure: 'Bearish LH/LL', bos: null },
     reasons: [...base.reasons, 'Break of Structure (BOS) bullish'] };
-  assert.equal(assessVipMoment(realAgainst).ok, true);
+  assert.equal(assessVipMoment(realAgainst).ok, false);
 
   // Volume/MFI não vetam em nenhum ativo.
   assert.equal(assessVipMoment({ ...base, asset: 'BTCUSD',
@@ -1002,7 +1068,7 @@ test('calibração 17/12: timeframe maior graduado, volume do ouro sem veto, est
                   volumeRatio: 0.03, mfi: 90 } }).ok, true);
 });
 
-test('como no início: casos de hoje 17/12 (13:00 passa; 14:00/07:00/11:00 retidos)', () => {
+test('VIP entrada cedo: casos de hoje 17/12 (13:00 passa; 14:00/07:00/11:00 retidos)', () => {
   const base = fakeSignal('SIG-HOJE');
   // 13:00 BTC 1h BUY conf. 86: só a EMA21 um fio abaixo da EMA50 — passa.
   const h1300 = { ...base, asset: 'BTCUSD', timeframe: '1h',
@@ -1025,4 +1091,167 @@ test('como no início: casos de hoje 17/12 (13:00 passa; 14:00/07:00/11:00 retid
     indicators: { ...base.indicators, roomToResistanceAtr: 0.1 } };
   assert.deepEqual(assessVipMoment(h1100).reasons.length, 1);
   assert.match(assessVipMoment(h1100).reasons[0], /resistência colada/);
+});
+
+test('fonte do ouro: aviso PAXG na mensagem e na legenda; OKX sem aviso', () => {
+  const paxg = formatVipSignal(
+    { ...fakeSignal(), source: 'Kraken pública (PAXGUSD)' },
+    { time: '14:00', signalNumber: 3 });
+  assert.match(paxg, /fonte PAXG: níveis podem diferir ~20–25 do XAUUSD da corretora/);
+  const okx = formatVipSignal(
+    { ...fakeSignal(), source: 'OKX pública (XAU-USDT-SWAP)' },
+    { time: '14:00', signalNumber: 3 });
+  assert.match(okx, /Fonte: OKX pública \(XAU-USDT-SWAP\)/);
+  assert.ok(!/fonte PAXG/.test(okx));
+  const trade = { asset: 'XAUUSD', timeframe: '30m', direction: 'SELL',
+    entry: 3648.40, stop_loss: 3662.78, tp1: 3634.02, tp2: 3619.65, tp3: 3605.27 };
+  assert.match(formatChartCaption(trade, 'OPEN', 3648.40, 'Kraken pública (PAXGUSD)'),
+               /fonte PAXG: níveis podem diferir ~20–25/);
+  assert.ok(!/fonte PAXG/.test(
+    formatChartCaption(trade, 'OPEN', 3673.43, 'OKX pública (XAU-USDT-SWAP)')));
+});
+
+test('operação PAXG antiga não fecha com preço OKX; vigia na mesma fonte', async () => {
+  const priceCalls = [];
+  let price = 3673.43; // preço spot/OKX: fecharia o SELL PAXG por engano
+  const signal = { ...fakeSignal('XAUUSD-30m-PAXG-SELL'), direction: 'SELL',
+    checklist: { trend: 'bearish', momentum: 'bearish', volatility: 'bearish',
+                 volume: 'neutral', levels: 'bearish', structure: 'bearish' },
+    checklistSummary: { favorable: 5, against: 0, neutral: 1 },
+    score: -60, indicators: { ...fakeSignal().indicators, rsi: 45,
+      ema50: 3660, macdHist: -1.2, ema21DistanceAtr: -0.5,
+      structure: 'Bearish LH/LL' },
+    higherTimeframe: { timeframe: '4h', trend: 'bearish', score: -20 },
+    entry: 3648.40, stopLoss: 3662.78, takeProfit1: 3634.02,
+    takeProfit2: 3619.65, takeProfit3: 3605.27,
+    source: 'Kraken pública (PAXGUSD)', candles: chartCandles(3648, -0.3) };
+  const { vip, bot, q } = makeVipWithPrice({ price: 3648.40 }, {
+    getSignal: async () => signal,
+    getPrice: async (asset, preferredSource) => {
+      priceCalls.push([asset, preferredSource]);
+      return { price, source: 'Kraken pública (PAXGUSD)' };
+    },
+    getCandles: async () => ({ candles: chartCandles(3648, -0.3),
+                                source: 'Kraken pública (PAXGUSD)' }),
+  });
+  assert.equal((await vip.publishDue(WED)).posted, true);
+  const row = (await q('SELECT source,status FROM telegram_vip_trades'))[0];
+  assert.equal(row.source, 'Kraken pública (PAXGUSD)', 'fonte guardada na operação');
+  assert.match(sends(bot)[0].payload.text, /fonte PAXG: níveis podem diferir/);
+  // Preço PAXG continua abaixo do SL: nada fecha, apesar de o spot estar acima.
+  price = 3648.40;
+  assert.equal((await vip.monitorTrades(WED)).alerts, 0);
+  assert.deepEqual(priceCalls.at(-1), ['XAUUSD', 'Kraken pública (PAXGUSD)']);
+  // Só fecha quando o próprio PAXG bate o SL, com aviso na mensagem.
+  price = 3663;
+  assert.ok((await vip.monitorTrades(WED)).alerts >= 2);
+  assert.ok(sends(bot).some((c) => /SL atingido/.test(c.payload.text) &&
+                                   /fonte PAXG/.test(c.payload.text)));
+});
+
+test('imagem OPERAÇÃO ENCERRADA: legenda honesta win/loss/breakeven e aviso PAXG', () => {
+  const trade = { asset: 'XAUUSD', timeframe: '30m', direction: 'SELL',
+    entry: 3648.40, stop_loss: 3662.78, tp1: 3634.02, tp2: 3619.65, tp3: 3605.27,
+    source: 'Kraken pública (PAXGUSD)' };
+  const loss = formatClosedResultCaption(trade, 'SL', 3663, -1);
+  assert.match(loss, /Operação encerrada.*Perdemos/);
+  assert.match(loss, /Não atingiu TP1 e fechou no SL/);
+  assert.match(loss, /Fecho <b>3663\.00<\/b>/);
+  assert.match(loss, /Resultado: <b>-1\.00R<\/b>/);
+  assert.match(loss, /fonte PAXG: níveis podem diferir ~20–25/);
+  assert.ok(!/lucro garantido|ganhámos/i.test(loss));
+  const be = formatClosedResultCaption({ ...trade, tp1_hit: 1 }, 'BE', 3648.40, 0);
+  assert.match(be, /Operação encerrada.*Breakeven/);
+  assert.match(be, /Resultado: <b>0\.00R<\/b>/);
+  const win = formatClosedResultCaption(
+    { ...trade, tp1_hit: 1, tp2_hit: 1, tp3_hit: 1, source: 'OKX pública (XAU-USDT-SWAP)' },
+    'TP3', 3605, 2);
+  assert.match(win, /Operação encerrada.*Ganhámos/);
+  assert.ok(!/fonte PAXG/.test(win));
+});
+
+test('imagem OPERAÇÃO ENCERRADA: envio falha, retry no ciclo seguinte sem duplicar', async () => {
+  const q = memoryQ();
+  const bot = mockBotApi();
+  let failResultOnce = true;
+  const fetchImpl = async (url, opts = {}) => {
+    const method = String(url).split('/').at(-1);
+    if (method === 'sendPhoto' && opts.body instanceof FormData) {
+      const caption = String(opts.body.get('caption') || '');
+      if (failResultOnce && /Operação encerrada/.test(caption)) {
+        failResultOnce = false;
+        return { ok: false, status: 500,
+                 json: async () => ({ ok: false, error_code: 500,
+                                      description: 'falha temporária' }) };
+      }
+    }
+    return bot.fetchImpl(url, opts);
+  };
+  let price = 2650.5;
+  const vip = createTelegramVip({
+    q, token: 'token-de-teste', channelId: CHANNEL_ID,
+    fetchImpl, logger: quiet, sleep: async () => {},
+    getSignal: async () => ({ ...fakeSignal(), candles: chartCandles() }),
+    getPrice: async () => ({ price, source: 'mock' }),
+    getCandles: async () => ({ candles: chartCandles(), source: 'mock' }),
+  });
+  await vip.publishDue(WED);
+  price = 2639; // SL: foto COMPLETO sai, imagem encerrada falha 1 vez
+  assert.equal((await vip.monitorTrades(WED)).alerts, 3); // SL+espera+COMPLETO
+  let row = (await q('SELECT chart_sent,result_image_sent FROM telegram_vip_trades'))[0];
+  assert.equal(row.chart_sent, 1);
+  assert.equal(row.result_image_sent, 0, 'reclamação libertada para retry');
+  assert.equal(photos(bot).filter((c) => /Operação encerrada/.test(c.payload.caption)).length, 0);
+
+  assert.equal((await vip.monitorTrades(WED)).alerts, 1); // só a imagem encerrada
+  row = (await q('SELECT chart_sent,result_image_sent FROM telegram_vip_trades'))[0];
+  assert.equal(row.result_image_sent, 1);
+  const resultPhotos = photos(bot).filter((c) => /Operação encerrada/.test(c.payload.caption));
+  assert.equal(resultPhotos.length, 1);
+  assert.match(resultPhotos[0].payload.caption, /Perdemos/);
+  assert.equal((await vip.monitorTrades(WED)).alerts, 0);
+  assert.equal(photos(bot).filter((c) => /Operação encerrada/.test(c.payload.caption)).length, 1);
+});
+
+test('VIP entrada cedo: conf93 esticado retém, conf86 alinhado passa, exposição 10/6/5 retém', () => {
+  const base = fakeSignal('SIG-ENTRADA-CEDO');
+  assert.equal(VIP_MAX_ACTIVE_TRADES, 10);
+  assert.equal(VIP_MAX_ACTIVE_SAME_DIRECTION, 6);
+  assert.equal(VIP_MAX_ACTIVE_PER_ASSET, 5);
+  // Confiança 93 mas preço esticado 3.7× ATR: entrada tardia trava.
+  const stretched93 = { ...base, confidenceScore: 93, score: 86,
+    indicators: { ...base.indicators, ema21DistanceAtr: 3.7 } };
+  assert.equal(assessVipMoment(stretched93).ok, false);
+  assert.match(assessVipMoment(stretched93).reasons.join(';'), /esticado/);
+  // Confiança 86 alinhado e cedo (1,9× ATR): passa.
+  const aligned86 = { ...base, confidenceScore: 86, score: 72,
+    indicators: { ...base.indicators, ema21DistanceAtr: 1.9 } };
+  assert.deepEqual(assessVipMoment(aligned86), { ok: true, reasons: [] });
+  // 9 abertas ainda pode abrir a 10.ª se não bater direção/ativo.
+  const nine = [
+    ...Array.from({ length: 4 }, () => ({ asset: 'BTCUSD', direction: 'SELL' })),
+    ...Array.from({ length: 4 }, () => ({ asset: 'XAUUSD', direction: 'SELL' })),
+    { asset: 'BTCUSD', direction: 'BUY' },
+  ];
+  assert.equal(assessGlobalExposure(base, nine).ok, true);
+  // Com 10 abertas fica retido pelo teto total.
+  const ten = [...nine, { asset: 'XAUUSD', direction: 'BUY' }];
+  const held = assessGlobalExposure(base, ten);
+  assert.equal(held.ok, false);
+  assert.match(held.reasons.join(';'), /10 operações abertas \(máximo 10\)/);
+  // Teto mesma direção: 6 BUY abertas retém outro BUY.
+  const sixBuy = [
+    ...Array.from({ length: 3 }, () => ({ asset: 'BTCUSD', direction: 'BUY' })),
+    ...Array.from({ length: 3 }, () => ({ asset: 'XAUUSD', direction: 'BUY' })),
+  ];
+  assert.equal(assessGlobalExposure(base, sixBuy.slice(0, 5)).ok, true);
+  const heldDir = assessGlobalExposure(base, sixBuy);
+  assert.equal(heldDir.ok, false);
+  assert.match(heldDir.reasons.join(';'), /6 operações BUY abertas/);
+  // Teto por ativo: 5 XAU abertas retém outro XAU.
+  const fiveGold = Array.from({ length: 5 }, (_, i) => ({
+    asset: 'XAUUSD', direction: i % 2 ? 'SELL' : 'BUY' }));
+  const heldAsset = assessGlobalExposure(base, fiveGold);
+  assert.equal(heldAsset.ok, false);
+  assert.match(heldAsset.reasons.join(';'), /5 operações abertas em XAUUSD \(máximo 5 por ativo\)/);
 });

@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert';
 import zlib from 'node:zlib';
 import {
-  renderTradeChartPng, cleanCandles, normalizeTrade,
+  renderTradeChartPng, renderClosedResultPng, closedResultSummary,
+  cleanCandles, normalizeTrade, chartFooterLines,
   CHART_WIDTH, CHART_HEIGHT,
 } from './trade-chart.js';
 
@@ -112,4 +113,58 @@ test('sem velas reais válidas ou sem níveis, lança (nunca gráfico inventado)
   const dirty = [...sampleCandles(20), { t: 1, o: NaN, h: 1, l: 1, c: 1 },
                  { t: 2, o: 10, h: 5, l: 20, c: 10 }];
   assert.equal(cleanCandles(dirty).length, 20);
+});
+
+test('foto com fonte PAXG leva aviso ~20-25 no rodapé; OKX não leva', () => {
+  assert.deepEqual(chartFooterLines('Kraken pública (PAXGUSD)', false), [
+    'VELAS REAIS: KRAKEN PUBLICA (PAXGUSD)',
+    'FONTE PAXG: NIVEIS PODEM DIFERIR ~20-25 DO XAUUSD DA CORRETORA',
+  ]);
+  assert.match(chartFooterLines('OKX pública (XAU-USDT-SWAP)', false)[1],
+               /SELL: TP ABAIXO/);
+  const paxg = renderTradeChartPng({
+    trade: sellTrade, candles: sampleCandles(), outcome: 'OPEN',
+    source: 'Kraken pública (PAXGUSD)',
+  });
+  const okx = renderTradeChartPng({
+    trade: sellTrade, candles: sampleCandles(), outcome: 'OPEN',
+    source: 'OKX pública (XAU-USDT-SWAP)',
+  });
+  assert.ok(!paxg.equals(okx), 'aviso PAXG desenhado na foto');
+});
+
+test('imagem OPERAÇÃO ENCERRADA: ganhámos/perdemos/breakeven só pelo R real', () => {
+  const win = closedResultSummary({ trade: { ...sellTrade, tp1_hit: 1, tp2_hit: 1, tp3_hit: 1 },
+    outcome: 'TP3', closedPrice: 3576.9, resultR: 2 });
+  assert.equal(win.verdict, 'GANHAMOS');
+  assert.equal(win.resultLabel, '+2.00R');
+  assert.equal(win.tpLabel, 'TP1 + TP2 + TP3');
+  const loss = closedResultSummary({ trade: sellTrade,
+    outcome: 'SL', closedPrice: 3616.37, resultR: -1 });
+  assert.equal(loss.verdict, 'PERDEMOS');
+  assert.equal(loss.resultLabel, '-1.00R');
+  assert.equal(loss.tpLabel, 'Nenhum TP');
+  const be = closedResultSummary({ trade: { ...sellTrade, tp1_hit: 1 },
+    outcome: 'BE', closedPrice: 3606.45, resultR: 0 });
+  assert.equal(be.verdict, 'BREAKEVEN');
+  assert.equal(be.resultLabel, '0.00R');
+  // Sem R registado não se inventa veredito.
+  assert.equal(closedResultSummary({ trade: sellTrade, outcome: 'SL' }).verdict,
+               'SEM RESULTADO REGISTADO');
+
+  for (const [outcome, price, r, color] of [
+    ['TP3', 3576.9, 2, [22, 199, 132]],
+    ['SL', 3616.37, -1, [234, 57, 67]],
+    ['BE', 3606.45, 0, [245, 214, 120]],
+  ]) {
+    const png = renderClosedResultPng({ trade: { ...sellTrade, tp1_hit: 1 },
+      outcome, closedPrice: price, resultR: r,
+      source: 'Kraken pública (PAXGUSD)' });
+    const img = decodePngPixels(png);
+    assert.equal(img.width, CHART_WIDTH);
+    assert.equal(img.height, CHART_HEIGHT);
+    assert.ok(hasColor(img, color), `veredito ${outcome} com a cor certa`);
+    assert.ok(hasColor(img, [139, 92, 246]), 'roxo BLACK DIAMOND');
+    assert.ok(hasColor(img, [212, 175, 55]), 'dourado BLACK DIAMOND');
+  }
 });

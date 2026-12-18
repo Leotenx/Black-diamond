@@ -296,7 +296,7 @@ export function analyze(asset, tf, cs, options = {}) {
   const don = donchian(closed), pivots = classicPivots(closed);
 
   // Volume só conta se for real e consistente na fonte (Binance/Kraken
-  // dão volume; PAXG pode ser fino — nesse caso fica neutro, não inventa).
+  // dão volume; se for fino/inconsistente fica neutro, não inventa).
   const recentVols = closed.slice(-30).map((x) => Number(x.v));
   const volumeReliable = recentVols.length >= 20 &&
     recentVols.filter((v) => Number.isFinite(v) && v > 0).length >= recentVols.length * 0.8 &&

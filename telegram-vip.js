@@ -8,19 +8,22 @@
 //    convite de uso único (createChatInviteLink, member_limit=1) para o
 //    canal privado e guarda-o associado ao utilizador (dashboard + admin).
 //    Sem aceitação/pagamento confirmado, nenhum link é gerado.
-// 2) Sinais VIP automáticos: até 15/dia NO TOTAL, de hora a hora 24h
-//    (Europe/Lisbon) — BTC decorre 24h (também 23:00–07:00 e fim de
-//    semana); ouro só 08:00–22:00 em dias úteis com o mercado aberto
-//    (horário do ouro com mercado fechado passa a BTC). Gerados pelo
-//    motor do site a partir de dados
-//    reais, como no início: abre na maioria dos horários com sinal
-//    decente (confiança >= 58, |score| >= 15), só com travas de
-//    segurança a vetar (ver assessVipMoment): RSI sem perseguir extremo
-//    (BUY 40–70, SELL 30–60), preço não esticado da EMA21,
-//    resistência/suporte não colado, timeframe maior contra forte
-//    (|score| >= 40), blackout USD, dados válidos e limites de
-//    exposição/cooldown. EMA/checklist/confluência/estrutura e os
-//    restantes indicadores continuam no score e nas razões, sem vetar.
+// 2) Sinais VIP automáticos: até 15/dia NO TOTAL (teto, não promessa),
+//    tentativas de hora a hora 24h (Europe/Lisbon) — BTC decorre 24h;
+//    ouro só 08:00–22:00 em dias úteis com o mercado aberto. Nas janelas
+//    diurnas tenta os DOIS ativos (ouro + BTC), cada um com rotação
+//    própria 30m/1h/4h, para poder chegar a 10 operações a decorrer
+//    quando o mercado der, sem repetir a mesma operação ativa
+//    ativo+timeframe+direção. Gerados pelo motor do site a partir de
+//    dados reais, com entrada cedo e não tarde (confiança >= 62,
+//    |score| >= 18, checklist >= 3/6 a favor e <= 2 contra, confluência
+//    3/4 ou estrutura a favor, estrutura não contra), com travas de
+//    segurança a vetar (ver assessVipMoment): RSI BUY 35–68 /
+//    SELL 32–65, preço esticado >2,0× ATR da EMA21 retém (entrada
+//    tardia), resistência/suporte colado, timeframe maior contra forte
+//    (|score| >= 40; fraco só com confiança >= 75), blackout USD, dados
+//    válidos e limites de exposição (10 abertas / 6 mesma direção /
+//    5 por ativo) e cooldown. Nada garante quantidade, TP3 nem lucro.
 //    Os fracos óbvios ficam retidos sem reclamar o horário (tenta outra
 //    vez dentro da janela de 55 min). O confidence score real do motor
 //    vai na mensagem, nunca alterado; nada garante resultado positivo.
@@ -44,66 +47,71 @@
 //    fecho real. A foto do fecho é
 //    reclamada na BD antes de enviar (reinícios não duplicam); se a fonte
 //    de velas falhar, tenta outra vez no ciclo seguinte, nunca inventa
-//    velas. TELEGRAM_VIP_CHART=0 desliga só as fotos.
+//    velas. Depois dela sai sempre a imagem final OPERAÇÃO ENCERRADA a
+//    dizer se ganhámos ou não, com Entry, fecho real, TP atingidos e o
+//    resultado em R do journal (ganhámos só com R>0, perdemos com R<0,
+//    breakeven com R~0; sem lucro em euros inventado nem promessas),
+//    também uma única vez por fecho, com retry se o envio falhar.
+//    TELEGRAM_VIP_CHART=0 desliga só as fotos.
 
-// Rotação diurna de ativos/timeframes nos 15 horários 08:00–22:00:
-// 8 XAU/USD + 7 BTC/USD; só 30m, 1h e 4h (sem 15m): 6× 30m, 5× 1h,
-// 4× 4h. À noite (23:00–07:00) só BTC/USD, também só 30m/1h/4h
-// (5× 30m, 3× 1h, 1× 4h). Os sinais 4h do mesmo ativo ficam
-// espaçados, para não caírem na mesma vela (duplicado). Tirar o 15m
-// não muda a quantidade: são os mesmos horários de hora a hora e o
-// mesmo limite de 15 publicados/dia, só muda o timeframe.
-import { renderTradeChartPng } from './trade-chart.js';
+// Tentativas por janela horária: de dia (08:00–22:00, dias úteis com
+// ouro aberto) tenta os dois ativos, cada um com rotação própria
+// 30m/1h/4h desfasada (ouro 30m→1h→4h, BTC 1h→4h→30m), para poder
+// acumular até 10 operações a decorrer sem duplicar a mesma operação
+// ativa ativo+timeframe+direção. À noite (23:00–07:00) e com o ouro
+// fechado só BTC, também só 30m/1h/4h. Sem 15m.
+import { renderTradeChartPng, renderClosedResultPng, closedResultSummary } from './trade-chart.js';
+import { PAXG_SOURCE_WARNING, sourceClassFor, sourceWarningFor } from './market-data.js';
 
-const VIP_SLOT_PATTERN = [
-  { asset: 'XAUUSD', timeframe: '30m' }, // 08:00
-  { asset: 'BTCUSD', timeframe: '30m' }, // 09:00
-  { asset: 'XAUUSD', timeframe: '1h' },  // 10:00
-  { asset: 'BTCUSD', timeframe: '1h' },  // 11:00
-  { asset: 'XAUUSD', timeframe: '4h' },  // 12:00
-  { asset: 'BTCUSD', timeframe: '1h' },  // 13:00
-  { asset: 'XAUUSD', timeframe: '30m' }, // 14:00
-  { asset: 'BTCUSD', timeframe: '4h' },  // 15:00
-  { asset: 'XAUUSD', timeframe: '1h' },  // 16:00
-  { asset: 'BTCUSD', timeframe: '30m' }, // 17:00
-  { asset: 'XAUUSD', timeframe: '4h' },  // 18:00
-  { asset: 'BTCUSD', timeframe: '1h' },  // 19:00
-  { asset: 'XAUUSD', timeframe: '30m' }, // 20:00
-  { asset: 'BTCUSD', timeframe: '30m' }, // 21:00
-  { asset: 'XAUUSD', timeframe: '4h' },  // 22:00
+const VIP_DAY_TIMEFRAMES = {
+  XAUUSD: ['30m', '1h', '4h'],
+  BTCUSD: ['1h', '4h', '30m'],
+};
+const VIP_NIGHT_BTC_TIMEFRAMES = [
+  '30m', // 23:00
+  '1h',  // 00:00
+  '30m', // 01:00
+  '30m', // 02:00
+  '1h',  // 03:00
+  '4h',  // 04:00
+  '30m', // 05:00
+  '1h',  // 06:00
+  '30m', // 07:00
 ];
 // Limite honesto da oferta: até 15 sinais VIP publicados por dia no
-// total (dia Europe/Lisbon), mesmo com tentativas de hora a hora 24h.
+// total (dia Europe/Lisbon), mesmo com duas tentativas por janela.
 export const VIP_DAILY_LIMIT = 15;
-// Slots de hora a hora 24h (Europe/Lisbon): 08:00–22:00 rotação
-// XAU/BTC (índices 0–14, os mesmos de antes p/ a BD não duplicar o dia
-// do deploy) + 23:00–07:00 só BTC (índices 15–23). Publicar continua
-// limitado a VIP_DAILY_LIMIT/dia e às travas de segurança.
-const VIP_NIGHT_PATTERN = [
-  { asset: 'BTCUSD', timeframe: '30m' }, // 23:00
-  { asset: 'BTCUSD', timeframe: '1h' },  // 00:00
-  { asset: 'BTCUSD', timeframe: '30m' }, // 01:00
-  { asset: 'BTCUSD', timeframe: '30m' }, // 02:00
-  { asset: 'BTCUSD', timeframe: '1h' },  // 03:00
-  { asset: 'BTCUSD', timeframe: '4h' },  // 04:00
-  { asset: 'BTCUSD', timeframe: '30m' }, // 05:00
-  { asset: 'BTCUSD', timeframe: '1h' },  // 06:00
-  { asset: 'BTCUSD', timeframe: '30m' }, // 07:00
-];
+// Tentativas possíveis num dia útil completo: 15 janelas diurnas × 2
+// ativos + 9 noturnas BTC = 39 tentativas; publicar continua limitado
+// a VIP_DAILY_LIMIT/dia e às travas de qualidade/exposição. O postSlot
+// leva offset +100 para não colidir com os slots antigos (0–23) já
+// gravados na BD no dia do deploy; duplicados reais são travados pelo
+// signal_id e pela regra ativo+timeframe+direção ativa.
 export const VIP_SLOTS = [
-  ...VIP_SLOT_PATTERN.map((slot, i) => ({
-    time: `${String(8 + i).padStart(2, '0')}:00`, ...slot,
-  })),
-  ...VIP_NIGHT_PATTERN.map((slot, i) => ({
-    time: `${String((23 + i) % 24).padStart(2, '0')}:00`, ...slot,
+  ...Array.from({ length: 15 }, (_, i) => {
+    const time = `${String(8 + i).padStart(2, '0')}:00`;
+    return [
+      { time, asset: 'XAUUSD', timeframe: VIP_DAY_TIMEFRAMES.XAUUSD[i % 3] },
+      { time, asset: 'BTCUSD', timeframe: VIP_DAY_TIMEFRAMES.BTCUSD[i % 3] },
+    ];
+  }).flat(),
+  ...VIP_NIGHT_BTC_TIMEFRAMES.map((timeframe, i) => ({
+    time: `${String((23 + i) % 24).padStart(2, '0')}:00`,
+    asset: 'BTCUSD', timeframe,
   })),
 ];
 // Janela de retry de cada horário: 55 min (< espaçamento de 60 min), para
 // nunca sobrepor o horário seguinte nem criar rajadas de sinais atrasados.
 export const SLOT_WINDOW_MINUTES = 55;
-// Calibração "como no início": confiança/score mínimos do motor.
-export const VIP_MIN_CONFIDENCE = 58;
-export const VIP_MIN_SCORE = 15;
+// Calibração "até 10 abertas, entrada cedo" (18/12/2026, escolha do
+// Leomonde): abrir mais cedo e acumular até 10 a decorrer, sem entrar
+// tarde atrás do preço.
+export const VIP_MIN_CONFIDENCE = 62;
+export const VIP_MIN_SCORE = 18;
+export const VIP_MIN_CHECKLIST_FAVORABLE = 3;
+export const VIP_MAX_CHECKLIST_AGAINST = 2;
+export const VIP_MIN_CONFLUENCE = 3;
+export const VIP_HTF_WEAK_MIN_CONFIDENCE = 75;
 export function parseVipChannelId(value) {
   const s = String(value ?? '').trim();
   return /^-100\d{5,}$/.test(s) ? s : null;
@@ -127,51 +135,71 @@ export function zonedParts(date, timeZone = 'Europe/Lisbon') {
   };
 }
 
-// Horário VIP "atual": o slot já começado, se ainda estiver dentro da
-// janela de 55 min. Fora disso (pausa de 5 min antes do slot seguinte,
-// ou slot perdido enquanto o Render dormia) devolve null — não há
-// rajadas de sinais atrasados. BTC decorre 24h; ouro só 08:00–22:00 em
-// dias úteis com o mercado aberto — horário do ouro com o mercado
-// fechado (fim de semana, sexta depois do fecho) passa a BTC, mesmo
-// timeframe, em vez de publicar ouro com preço parado.
-export function vipSlotFor(date, timeZone = 'Europe/Lisbon') {
+// Tentativas VIP da janela horária atual (55 min): de dia com ouro
+// aberto são duas (ouro + BTC, rotação própria por ativo); à noite ou
+// com o ouro fechado (fim de semana, sexta depois do fecho) só BTC —
+// nunca ouro com preço parado. Fora da janela devolve [] (pausa de
+// 5 min antes da hora seguinte; sem rajadas atrasadas).
+export function vipAttemptsFor(date, timeZone = 'Europe/Lisbon') {
   const { day, weekday, minutes } = zonedParts(date, timeZone);
-  let found = null;
-  VIP_SLOTS.forEach((slot, index) => {
-    const [h, m] = slot.time.split(':').map(Number);
-    const start = h * 60 + m;
-    if (minutes >= start && minutes < start + SLOT_WINDOW_MINUTES) {
-      found = { day, index, ...slot };
-    }
-  });
-  if (found && found.asset === 'XAUUSD' &&
-      (weekday === 'Sat' || weekday === 'Sun' || !isGoldMarketOpen(date))) {
-    found = { ...found, asset: 'BTCUSD', goldClosed: true };
+  const hour = Math.floor(minutes / 60);
+  if (minutes - hour * 60 >= SLOT_WINDOW_MINUTES) return [];
+  const time = `${String(hour).padStart(2, '0')}:00`;
+  // Índice da janela na ordem antiga (08:00=0 … 22:00=14, 23:00=15 …
+  // 07:00=23), só para referência/ordenação.
+  const index = hour >= 8 ? hour - 8 : hour + 16;
+  const goldWindow = hour >= 8 && hour <= 22 &&
+    weekday !== 'Sat' && weekday !== 'Sun' && isGoldMarketOpen(date);
+  const attempts = [];
+  if (goldWindow) {
+    const i = hour - 8;
+    attempts.push({ day, index, time, asset: 'XAUUSD',
+                    timeframe: VIP_DAY_TIMEFRAMES.XAUUSD[i % 3],
+                    postSlot: 100 + index * 2 });
+    attempts.push({ day, index, time, asset: 'BTCUSD',
+                    timeframe: VIP_DAY_TIMEFRAMES.BTCUSD[i % 3],
+                    postSlot: 100 + index * 2 + 1 });
+  } else {
+    const timeframe = hour >= 8 && hour <= 22
+      ? VIP_DAY_TIMEFRAMES.BTCUSD[(hour - 8) % 3]
+      : VIP_NIGHT_BTC_TIMEFRAMES[hour >= 23 ? hour - 23 : hour + 1];
+    attempts.push({ day, index, time, asset: 'BTCUSD', timeframe,
+                    postSlot: 100 + index * 2 + 1,
+                    ...(hour >= 8 && hour <= 22 ? { goldClosed: true } : {}) });
   }
-  return found;
+  return attempts;
 }
 
-// Calibração "como no início" (17/12/2026, pedido do Leomonde depois
-// de um dia quase sem aberturas): abre na maioria dos horários com
-// sinal decente; só vetam as travas de segurança:
-//   - confiança técnica >= 58 coerente com o score (score na direção,
-//     |score| >= 15, confiança ≈ 50+|score|/2 — sem inflacionar);
-//   - RSI sem perseguir extremo: BUY 40–70, SELL 30–60;
-//   - preço não esticado: distância à EMA21 <= 2.5× ATR na direção;
+// Compatibilidade: primeira tentativa da janela (ouro de dia, BTC à
+// noite) ou null fora da janela.
+export function vipSlotFor(date, timeZone = 'Europe/Lisbon') {
+  return vipAttemptsFor(date, timeZone)[0] || null;
+}
+
+// Calibração "até 10 abertas, entrada cedo" (18/12/2026): o Leomonde
+// quer até 10 operações a decorrer, mas com entrada antes do tempo —
+// não tarde atrás do preço. Só retém:
+//   - confiança técnica >= 62 coerente com o score (score na direção,
+//     |score| >= 18, confiança ≈ 50+|score|/2 — sem inflacionar);
+//   - checklist 5.0 pelo menos 3/6 a favor e no máximo 2 contra;
+//   - confluência pelo menos 3/4 (preço vs EMA50, MACD, RSI momentum,
+//     estrutura) OU estrutura a favor;
+//   - estrutura não contra (checklist/BOS/CHoCH/estrutura estruturada);
+//   - RSI de entrada cedo: BUY 35–68, SELL 32–65 (acima/abaixo disso
+//     já é perseguir o movimento);
+//   - preço não esticado: distância à EMA21 > 2,0× ATR na direção
+//     retém — esperar pullback em vez de entrar tarde;
 //   - resistência/suporte não colado (< 0.35× ATR retém);
 //   - timeframe maior contra FORTE (|score| >= 40) trava; contra fraco
-//     não veta (fica nas razões/mensagem, honesto); força desconhecida
-//     (sem score) retém por precaução, sem inventar;
+//     só passa com confiança >= 75; força desconhecida retém;
 //   - dados de mercado inválidos/desatualizados retêm.
-// Blackout USD, exposição, cooldown e limite diário são aplicados fora
-// daqui, como estavam. EMA, checklist 5.0, confluência, estrutura,
-// FVG/order block, vela de confirmação, regime, volume/MFI, Stochastic,
-// Bollinger, Supertrend, CHoCH, divergência e volatilidade continuam
-// no score/checklist/razões do motor, mas já não vetam sozinhos.
-// Devolve {ok, reasons[]} — reasons explica cada retenção para o log.
-export const VIP_RSI_BUY_MIN = 40, VIP_RSI_BUY_MAX = 70;
-export const VIP_RSI_SELL_MIN = 30, VIP_RSI_SELL_MAX = 60;
-export const VIP_MAX_EMA21_EXTENSION_ATR = 2.5;
+// Blackout USD, exposição (10/6/5), duplicado ativo
+// ativo+timeframe+direção, cooldown e limite diário (15/dia é teto,
+// não promessa) são aplicados fora daqui. Nada garante quantidade,
+// TP3 nem lucro. Devolve {ok, reasons[]}.
+export const VIP_RSI_BUY_MIN = 35, VIP_RSI_BUY_MAX = 68;
+export const VIP_RSI_SELL_MIN = 32, VIP_RSI_SELL_MAX = 65;
+export const VIP_MAX_EMA21_EXTENSION_ATR = 2.0;
 export const VIP_HTF_STRONG_SCORE = 40;
 export function assessVipMoment(signal) {
   const reasons = [];
@@ -205,10 +233,10 @@ export function assessVipMoment(signal) {
     if (m) rsi = Number(m[1]);
   }
   if (rsi !== null) {
-    if (buy && rsi > VIP_RSI_BUY_MAX) reasons.push(`RSI ${rsi} acima de 70 — entrada tardia, esperar pullback`);
-    else if (buy && rsi < VIP_RSI_BUY_MIN) reasons.push(`RSI ${rsi} abaixo de 40 — momentum contra a compra`);
-    if (sell && rsi < VIP_RSI_SELL_MIN) reasons.push(`RSI ${rsi} abaixo de 30 — entrada tardia, esperar pullback`);
-    else if (sell && rsi > VIP_RSI_SELL_MAX) reasons.push(`RSI ${rsi} acima de 60 — momentum contra a venda`);
+    if (buy && rsi > VIP_RSI_BUY_MAX) reasons.push(`RSI ${rsi} acima de ${VIP_RSI_BUY_MAX} — entrada tardia, esperar pullback`);
+    else if (buy && rsi < VIP_RSI_BUY_MIN) reasons.push(`RSI ${rsi} abaixo de ${VIP_RSI_BUY_MIN} — momentum contra a compra`);
+    if (sell && rsi < VIP_RSI_SELL_MIN) reasons.push(`RSI ${rsi} abaixo de ${VIP_RSI_SELL_MIN} — entrada tardia, esperar pullback`);
+    else if (sell && rsi > VIP_RSI_SELL_MAX) reasons.push(`RSI ${rsi} acima de ${VIP_RSI_SELL_MAX} — momentum contra a venda`);
   } else if (/RSI .*zona extrema/.test(text)) {
     reasons.push('RSI em zona extrema');
   }
@@ -221,7 +249,7 @@ export function assessVipMoment(signal) {
   if (extension !== null) {
     const dirExtension = buy ? extension : -extension;
     if (dirExtension > VIP_MAX_EMA21_EXTENSION_ATR) {
-      reasons.push(`preço esticado ${dirExtension.toFixed(1)}× ATR da EMA21 — esperar pullback`);
+      reasons.push(`preço esticado ${dirExtension.toFixed(1)}× ATR da EMA21 (> ${VIP_MAX_EMA21_EXTENSION_ATR.toFixed(1)}×) — entrada tardia, esperar pullback`);
     }
   }
 
@@ -234,8 +262,65 @@ export function assessVipMoment(signal) {
         reasons.push(`timeframe maior (${htfName}) contra a direção (força desconhecida — retido por precaução)`);
       } else if (Math.abs(htfScore) >= VIP_HTF_STRONG_SCORE) {
         reasons.push(`timeframe maior (${htfName}) contra forte (score ${htfScore}) — retido`);
+      } else if (conf === null || conf < VIP_HTF_WEAK_MIN_CONFIDENCE) {
+        reasons.push(`timeframe maior (${htfName}) contra fraco (score ${htfScore}) — só passa com confiança >= ${VIP_HTF_WEAK_MIN_CONFIDENCE}`);
       }
     }
+  }
+
+  // Checklist 5.0: >=3/6 a favor, <=2 contra. Sem checklist do
+  // motor não se inventa qualidade — retém por precaução.
+  let checklistSummary = signal.checklistSummary || null;
+  if (!checklistSummary && signal.checklist && typeof signal.checklist === 'object') {
+    const dirWord = buy ? 'bullish' : 'bearish';
+    const againstWord = buy ? 'bearish' : 'bullish';
+    const values = Object.values(signal.checklist);
+    checklistSummary = {
+      favorable: values.filter((x) => x === dirWord).length,
+      against: values.filter((x) => x === againstWord).length,
+      neutral: values.filter((x) => x === 'neutral').length,
+    };
+  }
+  const fav = num(checklistSummary?.favorable);
+  const againstCount = num(checklistSummary?.against);
+  if (fav === null || againstCount === null) {
+    reasons.push('checklist 5.0 em falta — VIP entrada cedo retém sem qualidade confirmada');
+  } else if (fav < VIP_MIN_CHECKLIST_FAVORABLE || againstCount > VIP_MAX_CHECKLIST_AGAINST) {
+    reasons.push(`checklist ${fav}/6 a favor e ${againstCount} contra — VIP entrada cedo exige >= ${VIP_MIN_CHECKLIST_FAVORABLE}/6 e <= ${VIP_MAX_CHECKLIST_AGAINST} contra`);
+  }
+
+  // Estrutura não contra, só de campos estruturados (nunca regex das
+  // razões, que já deu falso "estrutura contra").
+  const structureWord = signal.checklist?.structure || null;
+  const structureAgainst =
+    (buy && (structureWord === 'bearish' || ind.bos === 'bearish' ||
+             ind.choch === 'bearish' || /^Bearish\b/.test(String(ind.structure || '')))) ||
+    (sell && (structureWord === 'bullish' || ind.bos === 'bullish' ||
+              ind.choch === 'bullish' || /^Bullish\b/.test(String(ind.structure || ''))));
+  if (structureAgainst) reasons.push('estrutura contra a direção — VIP entrada cedo retém');
+
+  // Confluência 3/4: preço vs EMA50, MACD, RSI momentum, estrutura.
+  const e50 = num(ind.ema50);
+  const macdHist = num(ind.macdHist);
+  const structureFavor =
+    (buy && (structureWord === 'bullish' || ind.bos === 'bullish' ||
+             ind.choch === 'bullish' || /^Bullish\b/.test(String(ind.structure || '')) ||
+             /Estrutura bullish/.test(text))) ||
+    (sell && (structureWord === 'bearish' || ind.bos === 'bearish' ||
+              ind.choch === 'bearish' || /^Bearish\b/.test(String(ind.structure || '')) ||
+              /Estrutura bearish/.test(text)));
+  const confluence = [
+    entry !== null && e50 !== null ? (buy ? entry > e50 : entry < e50)
+      : /Preço acima da EMA 50/.test(text) ? buy
+      : /Preço abaixo da EMA 50/.test(text) ? sell : false,
+    macdHist !== null ? (buy ? macdHist > 0 : macdHist < 0)
+      : /MACD acima da linha de sinal/.test(text) ? buy
+      : /MACD abaixo da linha de sinal/.test(text) ? sell : false,
+    rsi !== null ? (buy ? rsi > 50 : rsi < 50) : false,
+    structureFavor,
+  ].filter(Boolean).length;
+  if (confluence < VIP_MIN_CONFLUENCE && !structureFavor) {
+    reasons.push(`confluência ${confluence}/4 sem estrutura a favor — VIP entrada cedo exige >= ${VIP_MIN_CONFLUENCE}/4 ou estrutura a favor`);
   }
 
   if (signal.dataQuality && signal.dataQuality.ok === false) {
@@ -251,38 +336,39 @@ export function assessVipMoment(signal) {
   return { ok: reasons.length === 0, reasons };
 }
 
-// Exposição ativa: não abrir operação oposta no mesmo ativo nas 4h
-// seguintes a uma ainda aberta (mensagens contraditórias no canal), nem
-// duplicar a mesma direção em <2h com entrada a <=1× distância do SL
-// (empilhar risco no mesmo sítio). Fora dessas janelas, ou com entrada
-// já afastada >1R, é um setup novo e pode sair.
+// Exposição ativa local: nunca repetir a mesma operação ativa
+// ativo+timeframe+direção (duplicado absurdo), nem abrir oposta no
+// mesmo ativo+timeframe nas 4h seguintes a uma ainda aberta
+// (mensagens contraditórias no mesmo gráfico). Timeframes diferentes
+// do mesmo ativo podem coexistir — é assim que se chega a 10 a
+// decorrer — dentro dos tetos globais 10/6/5.
 export function assessActiveExposure(signal, activeTrades = [], at = new Date()) {
   const reasons = [];
   const now = at instanceof Date ? at.getTime() : Number(at);
-  const entry = Number(signal?.entry);
-  const slDist = Math.abs(entry - Number(signal?.stopLoss));
   for (const trade of activeTrades || []) {
     if (!trade || trade.asset !== signal?.asset) continue;
+    if (!trade.timeframe || trade.timeframe !== signal?.timeframe) continue;
+    if (trade.direction === signal.direction) {
+      reasons.push(`já há operação ativa ${signal.asset} ${signal.timeframe} ${signal.direction} — não duplicar`);
+      continue;
+    }
     const opened = Date.parse(trade.created_at || '');
     if (!Number.isFinite(opened) || !Number.isFinite(now)) continue;
     const ageH = Math.max(0, now - opened) / 3600e3;
     if (trade.direction && trade.direction !== signal.direction && ageH < 4) {
-      reasons.push(`operação ${trade.direction} ${trade.asset} ainda aberta há ${ageH.toFixed(1)}h — não abrir oposta já`);
-    } else if (trade.direction === signal.direction && ageH < 2 &&
-               Number.isFinite(entry) && slDist > 0 &&
-               Math.abs(entry - Number(trade.entry)) <= slDist) {
-      reasons.push(`operação ${trade.direction} ${trade.asset} aberta há ${ageH.toFixed(1)}h no mesmo sítio — não duplicar risco`);
+      reasons.push(`operação ${trade.direction} ${trade.asset} ${trade.timeframe} ainda aberta há ${ageH.toFixed(1)}h — não abrir oposta já no mesmo timeframe`);
     }
   }
   return { ok: reasons.length === 0, reasons };
 }
 
-export const VIP_MAX_ACTIVE_TRADES = 6;
-export const VIP_MAX_ACTIVE_PER_ASSET = 2;
-export const VIP_MAX_ACTIVE_SAME_DIRECTION = 3;
-// Risco global 5.0: teto de operações abertas (total/ativo/direção),
-// para não empilhar exposição correlacionada. Junta-se às regras por
-// ativo de assessActiveExposure (oposta <4h, duplicada <2h).
+export const VIP_MAX_ACTIVE_TRADES = 10;
+export const VIP_MAX_ACTIVE_PER_ASSET = 5;
+export const VIP_MAX_ACTIVE_SAME_DIRECTION = 6;
+// Exposição até 10 a decorrer: máximo 10 abertas no total, 6 na mesma
+// direção e 5 por ativo, para acumular sem empilhar risco absurdo na
+// mesma direção/ativo. Junta-se à regra local de não duplicar a mesma
+// operação ativa ativo+timeframe+direção.
 export function assessGlobalExposure(signal, activeTrades = []) {
   const reasons = [];
   const active = (activeTrades || []).filter(Boolean);
@@ -291,7 +377,7 @@ export function assessGlobalExposure(signal, activeTrades = []) {
   }
   const sameAsset = active.filter((t) => t.asset === signal?.asset).length;
   if (sameAsset >= VIP_MAX_ACTIVE_PER_ASSET) {
-    reasons.push(`já há ${sameAsset} operações abertas em ${signal?.asset}`);
+    reasons.push(`já há ${sameAsset} operações abertas em ${signal?.asset} (máximo ${VIP_MAX_ACTIVE_PER_ASSET} por ativo)`);
   }
   const sameDir = active.filter((t) => t.direction === signal?.direction).length;
   if (sameDir >= VIP_MAX_ACTIVE_SAME_DIRECTION) {
@@ -377,14 +463,14 @@ export function formatVipSignal(signal, slot) {
       `${htf.trend === 'bullish' ? 'de alta' : htf.trend === 'bearish' ? 'de baixa' : 'neutra (não contra)'}` +
       (htfScore !== null ? ` (score ${htfScore})` : '') +
       (htfWeakAgainst
-        ? ' — contra fraco (não veta; só o contra forte trava)'
+        ? ' — contra fraco (só passa com confiança >= 75)'
         : '')
     : '';
   return [
     `💎 <b>BLACK DIAMOND 5.0 VIP</b> · ${esc(slot?.time || '')} · sinal ${slot?.signalNumber ?? Math.min((slot?.index ?? 0) + 1, VIP_DAILY_LIMIT)}/${VIP_DAILY_LIMIT}`,
     `<b>${pair} · ${esc(signal.timeframe)}</b>`,
     `${dir} · Confidence score técnico: <b>${esc(signal.confidenceScore)}/100</b>`,
-    '💎 Sinal decente com travas de segurança — sem garantia de resultado.',
+    '💎 VIP entrada cedo: até 10 a decorrer quando o mercado der — sem garantia de quantidade, TP3 nem de lucro.',
     htfLine,
     levelsLine,
     '',
@@ -396,6 +482,8 @@ export function formatVipSignal(signal, slot) {
     statsLine,
     reasons ? `\n<b>Razões técnicas</b>\n${reasons}` : '',
     signal.source ? `\nFonte: ${esc(signal.source)}` : '',
+    (signal.sourceWarning || sourceWarningFor(signal.source))
+      ? `⚠️ <b>${esc(signal.sourceWarning || PAXG_SOURCE_WARNING)}</b>` : '',
     '',
     '⚠️ Análise técnica e informação educacional. Operar envolve risco e pode ' +
     'resultar em perda de capital. Não é garantia de lucro nem consultoria ' +
@@ -419,7 +507,7 @@ function tradeRef(trade) {
     ` · Entry ${fmtPrice(trade.asset, trade.entry)}`;
 }
 
-export function formatTpAlert(trade, level, price) {
+export function formatTpAlert(trade, level, price, source = null) {
   const target = trade[`tp${level}`];
   return [
     `✅ <b>TP${level} atingido</b> — ${tradeRef(trade)}`,
@@ -430,21 +518,23 @@ export function formatTpAlert(trade, level, price) {
       : level === 2
         ? `Gestão 5.0: parcial de 1/3 sugerida e stop protegido no TP1 (${fmtPrice(trade.asset, trade.tp1)}). Continua para o TP3.`
         : 'Último alvo atingido. Gestão 5.0: fechar o resto.',
+    sourceWarningFor(source || trade.source) ? `⚠️ ${PAXG_SOURCE_WARNING}` : '',
     'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }
 
-export function formatSlAlert(trade, price) {
+export function formatSlAlert(trade, price, source = null) {
   return [
     `🛑 <b>SL atingido</b> — ${tradeRef(trade)}`,
     `🛑 Stop Loss: <b>${fmtPrice(trade.asset, trade.stop_loss)}</b>` +
       (Number.isFinite(Number(price)) ? ` · Preço atual: <b>${fmtPrice(trade.asset, price)}</b>` : ''),
     'Operação fechada no stop loss. Gestão de risco sempre — operar envolve risco.',
+    sourceWarningFor(source || trade.source) ? `⚠️ ${PAXG_SOURCE_WARNING}` : '',
     'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }
 
-export function formatProtectedAlert(trade, outcome, price) {
+export function formatProtectedAlert(trade, outcome, price, source = null) {
   const stop = outcome === 'BE' ? trade.entry : trade.tp1;
   return [
     outcome === 'BE'
@@ -455,24 +545,26 @@ export function formatProtectedAlert(trade, outcome, price) {
     outcome === 'BE'
       ? 'TP1 já tinha sido atingido; o resto fechou na entrada. Capital protegido.'
       : 'TP2 já tinha sido atingido; o resto fechou no TP1. Lucro parcial protegido.',
+    sourceWarningFor(source || trade.source) ? `⚠️ ${PAXG_SOURCE_WARNING}` : '',
     'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }
 
 const outcomeLabel = (outcome) => outcome === 'TP3' ? '✅ TP3'
   : outcome === 'BE' ? '🛡️ Breakeven'
   : outcome === 'TRAIL' ? '🛡️ Stop protegido' : '🛑 SL';
-export function formatWaitingAlert(trade, outcome) {
+export function formatWaitingAlert(trade, outcome, source = null) {
   return [
     `🏁 <b>Operação fechada</b> (${outcomeLabel(outcome)}) — ${tradeRef(trade)}`,
     '⏳ À espera do próximo sinal. O próximo sinal VIP sai quando estiver certo.',
+    sourceWarningFor(source || trade.source) ? `⚠️ ${PAXG_SOURCE_WARNING}` : '',
     'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }
 
 // Legenda da foto do gráfico real (abertura e fecho). Curta, com os níveis
 // reais da operação e aviso de risco — nunca promessa de lucro.
-export function formatChartCaption(trade, outcome = 'OPEN', price = null, source = null) {
+export function formatChartCaption(trade, outcome = 'OPEN', price = null, source = null, sourceWarning = null) {
   const entry = trade.entry;
   const sl = trade.stop_loss ?? trade.stopLoss;
   const tp1 = trade.tp1 ?? trade.takeProfit1;
@@ -500,6 +592,42 @@ export function formatChartCaption(trade, outcome = 'OPEN', price = null, source
     (Number.isFinite(Number(price)) && price !== null
       ? ` · Atual <b>${fmtPrice(trade.asset, price)}</b>` : ''),
     source ? `Velas reais: ${esc(source)}` : '',
+    (sourceWarning || sourceWarningFor(source || trade.source))
+      ? `⚠️ <b>${esc(sourceWarning || PAXG_SOURCE_WARNING)}</b>` : '',
+    '⚠️ Análise educacional. Operar envolve risco e pode resultar em perda ' +
+    'de capital. Não é garantia de lucro.',
+    'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
+  ].filter(Boolean).join('\n').slice(0, 1024);
+}
+
+// Legenda da imagem final OPERAÇÃO ENCERRADA: veredito só do result_r
+// real do journal. Ganhámos só com R>0, perdemos com R<0, breakeven
+// com R~0. Sem lucro em euros inventado, sem promessas.
+export function formatClosedResultCaption(trade, outcome, price = null,
+                                          resultR = null, source = null) {
+  const s = closedResultSummary({ trade, outcome, closedPrice: price, resultR });
+  const verdict = s.verdict === 'GANHAMOS' ? '✅ <b>Ganhámos</b>'
+    : s.verdict === 'PERDEMOS' ? '🛑 <b>Perdemos</b>'
+    : s.verdict === 'BREAKEVEN' ? '🛡️ <b>Breakeven</b>'
+    : '🏁 <b>Resultado por registar</b>';
+  const explanation = outcome === 'TP3'
+    ? 'O preço atravessou TP1, TP2 e TP3. Operação completa.'
+    : outcome === 'TRAIL'
+      ? 'TP1 e TP2 atingidos; o resto fechou no stop protegido do TP1.'
+      : outcome === 'BE'
+        ? 'TP1 atingido; o resto fechou no breakeven, na entrada.'
+        : s.tpHit.length
+          ? `Atingiu ${s.tpLabel}, mas o resto fechou no SL.`
+          : 'Não atingiu TP1 e fechou no SL. Gestão de risco sempre.';
+  return [
+    `🏁 <b>Operação encerrada</b> — ${verdict} — ${tradeRef(trade)}`,
+    explanation,
+    `🎯 Entry <b>${fmtPrice(trade.asset, trade.entry)}</b> · Fecho ` +
+    (s.closedPrice === null ? '<b>não registado</b>'
+      : `<b>${fmtPrice(trade.asset, s.closedPrice)}</b>`) +
+    ` · TP atingidos: <b>${esc(s.tpLabel)}</b> · Resultado: <b>${esc(s.resultLabel)}</b>`,
+    'Resultado em R do journal (parciais em terços), sem lucro em euros prometido.',
+    sourceWarningFor(source || trade.source) ? `⚠️ <b>${PAXG_SOURCE_WARNING}</b>` : '',
     '⚠️ Análise educacional. Operar envolve risco e pode resultar em perda ' +
     'de capital. Não é garantia de lucro.',
     'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
@@ -579,6 +707,7 @@ export function createTelegramVip(options = {}) {
           tp1_hit INTEGER DEFAULT 0, tp2_hit INTEGER DEFAULT 0,
           tp3_hit INTEGER DEFAULT 0, sl_hit INTEGER DEFAULT 0,
           close_notified INTEGER DEFAULT 0, chart_sent INTEGER DEFAULT 0,
+          result_image_sent INTEGER DEFAULT 0,
           created_at TEXT, updated_at TEXT, closed_at TEXT)`);
         // BD antiga (sem chart_sent): operações já FECHADAS ficam com 1
         // para não receberem fotos atrasadas em massa; as novas são
@@ -592,17 +721,33 @@ export function createTelegramVip(options = {}) {
         await q(`UPDATE telegram_vip_trades SET chart_sent=0
                   WHERE status='ACTIVE' AND COALESCE(close_notified,0)=0`)
           .catch(() => {});
+        // Imagem final OPERAÇÃO ENCERRADA: BD antiga fica com 1 nas já
+        // fechadas (sem imagens atrasadas em massa); operações ainda
+        // ativas voltam a 0 para a imagem sair quando terminarem.
+        await q('ALTER TABLE telegram_vip_trades ADD COLUMN result_image_sent INTEGER DEFAULT 1')
+          .catch(() => {});
+        await q(`UPDATE telegram_vip_trades SET result_image_sent=0
+                  WHERE status='ACTIVE' AND COALESCE(close_notified,0)=0`)
+          .catch(() => {});
         // Colunas 5.0 (gestão/journal): adicionadas sem apagar histórico.
         for (const col of [
           'active_stop REAL', 'breakeven_hit INTEGER DEFAULT 0',
           'trailing_hit INTEGER DEFAULT 0', 'outcome TEXT',
           'result_r REAL', 'closed_price REAL',
           'max_favorable_r REAL DEFAULT 0', 'max_adverse_r REAL DEFAULT 0',
+          'source TEXT',
         ]) {
           await q(`ALTER TABLE telegram_vip_trades ADD COLUMN ${col}`).catch(() => {});
         }
         await q(`UPDATE telegram_vip_trades SET active_stop=stop_loss
                   WHERE status='ACTIVE' AND active_stop IS NULL`).catch(() => {});
+        // Operações de ouro anteriores à fonte OKX vieram sempre de PAXG
+        // (Binance/Kraken): marca a classe para o preço OKX (~25 acima)
+        // nunca fechar uma operação PAXG antiga por engano.
+        await q(`UPDATE telegram_vip_trades
+                  SET source='Kraken pública (PAXGUSD)'
+                  WHERE asset='XAUUSD' AND (source IS NULL OR source='')`)
+          .catch(() => {});
       })().catch((e) => { tablesReady = null; throw e; });
     }
     return tablesReady;
@@ -720,17 +865,25 @@ export function createTelegramVip(options = {}) {
     if (!chartEnabled) return false;
     let candles = preset?.candles || null;
     let source = preset?.source || trade.source || null;
+    let sourceWarning = preset?.sourceWarning || sourceWarningFor(source);
     if (!candles) {
       if (typeof getCandles !== 'function') return false;
-      const r = await getCandles(trade.asset, trade.timeframe);
+      const r = await getCandles(trade.asset, trade.timeframe, trade.source || null);
       candles = r?.candles || r;
       source = r?.source || source;
+      sourceWarning = r?.sourceWarning || sourceWarningFor(source);
+    }
+    // Níveis e velas têm de ser da mesma classe de fonte (OKX ≠ PAXG).
+    const tradeClass = sourceClassFor(trade.source);
+    const chartClass = sourceClassFor(source);
+    if (tradeClass && chartClass && tradeClass !== chartClass) {
+      throw new Error(`fonte da foto (${source}) difere da fonte da operação (${trade.source})`);
     }
     const png = renderTradeChartPng({ trade, candles, outcome,
-                                      currentPrice: price, source });
+                                      currentPrice: price, source, sourceWarning });
     const fields = {
       chat_id: Number(channelId),
-      caption: formatChartCaption(trade, outcome, price, source),
+      caption: formatChartCaption(trade, outcome, price, source, sourceWarning),
       parse_mode: 'HTML',
     };
     if (trade.message_id) {
@@ -743,6 +896,32 @@ export function createTelegramVip(options = {}) {
     return true;
   }
 
+  // Imagem final OPERAÇÃO ENCERRADA (ganhámos/perdemos/breakeven pelo
+  // result_r real). Não precisa de velas: usa níveis, fecho e R guardados,
+  // por isso sai mesmo se a fonte de velas falhar. Lança se o Telegram
+  // falhar — quem chama liberta a reclamação e tenta no próximo ciclo.
+  async function sendClosedResultImage(trade, outcome, price = null, resultR = null) {
+    if (!chartEnabled) return false;
+    const png = renderClosedResultPng({
+      trade, outcome, closedPrice: price, resultR,
+      source: trade.source || null,
+      sourceWarning: sourceWarningFor(trade.source),
+    });
+    const fields = {
+      chat_id: Number(channelId),
+      caption: formatClosedResultCaption(trade, outcome, price, resultR),
+      parse_mode: 'HTML',
+    };
+    if (trade.message_id) {
+      fields.reply_to_message_id = Number(trade.message_id);
+      fields.allow_sending_without_reply = 'true';
+    }
+    await botCallPhoto(fields, png,
+      `black-diamond-${String(trade.asset).toLowerCase()}-encerrada-${outcome.toLowerCase()}.png`);
+    log(`imagem OPERAÇÃO ENCERRADA enviada (${outcome}): ${trade.asset} ${trade.timeframe} ${trade.direction} entry ${trade.entry}.`);
+    return true;
+  }
+
   async function getStats() {
     try {
       await ensureTables();
@@ -752,21 +931,15 @@ export function createTelegramVip(options = {}) {
     } catch { return tradeStats([]); }
   }
 
-  // Publica o sinal do horário atual, se houver e ainda não tiver sido
-  // publicado. Devolve um resumo; erros nunca derrubam o site.
-  async function publishDue(at = nowFn()) {
-    if (!enabled) return { ok: false, skipped: 'disabled' };
-    if (!publishEnabled) return { ok: false, skipped: 'publish-off' };
-    if (typeof getSignal !== 'function') return { ok: false, skipped: 'no-signal-source' };
-    if (publishing) return { ok: false, skipped: 'busy' };
-    const slot = vipSlotFor(at, timeZone);
-    if (!slot) return { ok: true, skipped: 'no-slot' };
-    publishing = true;
+  // Publica uma tentativa (um ativo) da janela atual, se passar e
+  // ainda não tiver sido publicada. Devolve um resumo; erros nunca
+  // derrubam o site nem travam a tentativa do outro ativo.
+  async function publishAttempt(slot, at) {
     try {
       await ensureTables();
       const existing = await q(
         'SELECT signal_id,status FROM telegram_vip_posts WHERE day=? AND slot=?',
-        [slot.day, slot.index]);
+        [slot.day, slot.postSlot]);
       if (existing.length) return { ok: true, skipped: 'already-posted', slot };
 
       // Limite do dia: até 15 publicados no total, mesmo com BTC 24h.
@@ -786,7 +959,7 @@ export function createTelegramVip(options = {}) {
         try {
           const blackout = await getBlackout(at);
           if (blackout?.blocked) {
-            log(`sinal VIP ${slot.time} retido (${blackout.reason}).`);
+            log(`sinal VIP ${slot.time} ${slot.asset} ${slot.timeframe} retido (${blackout.reason}).`);
             return { ok: true, skipped: 'news-blackout', slot,
                      reasons: [blackout.reason], event: blackout.event };
           }
@@ -801,19 +974,19 @@ export function createTelegramVip(options = {}) {
       } catch (e) {
         // Fonte real indisponível: não inventa sinal; tenta no próximo ciclo
         // ainda dentro da janela deste horário.
-        logError(`sinal VIP ${slot.time} adiado (fonte indisponível): ${e.message}`);
+        logError(`sinal VIP ${slot.time} ${slot.asset} ${slot.timeframe} adiado (fonte indisponível): ${e.message}`);
         return { ok: false, skipped: 'unavailable', slot, error: sanitize(e.message) };
       }
       if (!signal || signal.unavailable || !signal.id) {
-        logError(`sinal VIP ${slot.time} adiado: dados de mercado indisponíveis.`);
+        logError(`sinal VIP ${slot.time} ${slot.asset} ${slot.timeframe} adiado: dados de mercado indisponíveis.`);
         return { ok: false, skipped: 'unavailable', slot };
       }
 
-      // Como no início: fraco óbvio/trava de segurança fica retido SEM
+      // VIP entrada cedo: sinal que não passa fica retido SEM
       // reclamar o horário — tenta outra vez dentro da janela de 55 min.
       const moment = assessVipMoment(signal);
       if (!moment.ok) {
-        log(`sinal VIP ${slot.time} retido (trava de segurança): ${moment.reasons.join('; ')}.`);
+        log(`sinal VIP ${slot.time} ${slot.asset} ${slot.timeframe} retido (VIP entrada cedo): ${moment.reasons.join('; ')}.`);
         return { ok: true, skipped: 'not-right-moment', slot, reasons: moment.reasons };
       }
 
@@ -825,22 +998,23 @@ export function createTelegramVip(options = {}) {
       if (sameSignal.length) {
         await q('INSERT INTO telegram_vip_posts(day,slot,signal_id,status,posted_at) VALUES(?,?,?,?,?) ' +
                 'ON CONFLICT(day,slot) DO NOTHING',
-                [slot.day, slot.index, signal.id, 'SKIPPED-DUP', nowFn().toISOString()]);
+                [slot.day, slot.postSlot, signal.id, 'SKIPPED-DUP', nowFn().toISOString()]);
         return { ok: true, skipped: 'duplicate-signal', slot };
       }
 
-      // Exposição ativa: não abrir oposta no mesmo ativo nas 4h
-      // seguintes, nem duplicar a mesma direção em <2h no mesmo sítio.
-      // Fica retido sem reclamar o horário (pode sair mais tarde na
-      // janela se a operação anterior fechar entretanto).
+      // Exposição ativa: não duplicar a mesma operação ativa
+      // ativo+timeframe+direção, não abrir oposta no mesmo
+      // ativo+timeframe em <4h, e tetos globais 10/6/5. Fica retido
+      // sem reclamar a tentativa (pode sair mais tarde na janela se
+      // uma operação anterior fechar entretanto).
       const activeTrades = await q(
-        "SELECT asset,direction,entry,created_at FROM telegram_vip_trades WHERE status='ACTIVE'");
+        "SELECT asset,timeframe,direction,entry,created_at FROM telegram_vip_trades WHERE status='ACTIVE'");
       const exposureLocal = assessActiveExposure(signal, activeTrades, at);
       const exposureGlobal = assessGlobalExposure(signal, activeTrades);
       const exposure = { ok: exposureLocal.ok && exposureGlobal.ok,
                          reasons: [...exposureLocal.reasons, ...exposureGlobal.reasons] };
       if (!exposure.ok) {
-        log(`sinal VIP ${slot.time} retido (exposição ativa): ${exposure.reasons.join('; ')}.`);
+        log(`sinal VIP ${slot.time} ${slot.asset} ${slot.timeframe} retido (exposição ativa): ${exposure.reasons.join('; ')}.`);
         return { ok: true, skipped: 'active-exposure', slot, reasons: exposure.reasons };
       }
       // Circuit breaker: sequência de SL / limite de risco do dia.
@@ -854,7 +1028,7 @@ export function createTelegramVip(options = {}) {
       const cooldown = assessRiskCooldown(signal, recentClosed, at,
         dayRows.length ? Number(dayRows[0].total) : null);
       if (!cooldown.ok) {
-        log(`sinal VIP ${slot.time} retido (risco): ${cooldown.reasons.join('; ')}.`);
+        log(`sinal VIP ${slot.time} ${slot.asset} ${slot.timeframe} retido (risco): ${cooldown.reasons.join('; ')}.`);
         return { ok: true, skipped: 'risk-cooldown', slot, reasons: cooldown.reasons };
       }
       slot.stats = await getStats();
@@ -862,7 +1036,7 @@ export function createTelegramVip(options = {}) {
       // Reclama o horário ANTES de enviar: se o Render reiniciar a meio,
       // não duplica (no pior caso perde-se um sinal, nunca repete).
       await q('INSERT INTO telegram_vip_posts(day,slot,signal_id,status,posted_at) VALUES(?,?,?,?,?)',
-              [slot.day, slot.index, signal.id, 'SENDING', nowFn().toISOString()]);
+              [slot.day, slot.postSlot, signal.id, 'SENDING', nowFn().toISOString()]);
       let sent;
       try {
         sent = await botCall('sendMessage', {
@@ -874,11 +1048,11 @@ export function createTelegramVip(options = {}) {
       } catch (e) {
         // Falhou o envio: liberta o horário para tentar outra vez na janela.
         await q('DELETE FROM telegram_vip_posts WHERE day=? AND slot=? AND status=?',
-                [slot.day, slot.index, 'SENDING']).catch(() => {});
+                [slot.day, slot.postSlot, 'SENDING']).catch(() => {});
         throw e;
       }
       await q('UPDATE telegram_vip_posts SET status=?, posted_at=? WHERE day=? AND slot=?',
-              ['POSTED', nowFn().toISOString(), slot.day, slot.index]);
+              ['POSTED', nowFn().toISOString(), slot.day, slot.postSlot]);
       // Guarda a operação ativa para os avisos TP1/TP2/TP3/SL. Se isto
       // falhar, o sinal já está publicado — regista e segue (sem duplicar).
       const levels = [signal.entry, signal.stopLoss, signal.takeProfit1,
@@ -894,15 +1068,16 @@ export function createTelegramVip(options = {}) {
           tp1: levels[2], tp2: levels[3], tp3: levels[4],
           message_id: Number(sent?.message_id) || null,
           created_at: createdAt, source: signal.source || null, chart_sent: 0,
+          result_image_sent: 0,
         };
         let stored = true;
         await q(`INSERT INTO telegram_vip_trades(signal_id,day,slot,asset,timeframe,
-                   direction,entry,stop_loss,active_stop,tp1,tp2,tp3,message_id,status,chart_sent,created_at,updated_at)
-                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                   direction,entry,stop_loss,active_stop,tp1,tp2,tp3,message_id,status,chart_sent,result_image_sent,created_at,updated_at,source)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(signal_id) DO NOTHING`,
-                [signal.id, slot.day, slot.index, signal.asset, signal.timeframe,
+                [signal.id, slot.day, slot.postSlot, signal.asset, signal.timeframe,
                  signal.direction, levels[0], levels[1], levels[1], levels[2], levels[3], levels[4],
-                 trade.message_id, 'ACTIVE', 0, createdAt, nowIso])
+                 trade.message_id, 'ACTIVE', 0, 0, createdAt, nowIso, trade.source])
           .catch((e) => { stored = false;
             logError(`sinal publicado mas não guardei a operação p/ TP/SL: ${e.message}`); });
         // Foto do gráfico real logo na abertura (best effort: se falhar, o
@@ -910,7 +1085,8 @@ export function createTelegramVip(options = {}) {
         if (stored) {
           try {
             chartPosted = await sendChartPhoto(trade, 'OPEN', signal.entry,
-              { candles: signal.candles || null, source: signal.source || null });
+              { candles: signal.candles || null, source: signal.source || null,
+                sourceWarning: signal.sourceWarning || null });
           } catch (e) {
             logError(`foto do gráfico de abertura falhou (sinal publicado na mesma): ${e.message}`);
           }
@@ -921,6 +1097,37 @@ export function createTelegramVip(options = {}) {
     } catch (e) {
       logError(`publicação VIP falhou (tento outra vez): ${e.message}`);
       return { ok: false, error: sanitize(e.message), retryAfter: e.retryAfter || 0, slot };
+    }
+  }
+
+  // Janela atual: tenta os dois ativos de dia (ouro + BTC) em
+  // sequência — a segunda tentativa já vê a primeira operação ativa
+  // nos tetos de exposição — ou só BTC à noite/ouro fechado.
+  async function publishDue(at = nowFn()) {
+    if (!enabled) return { ok: false, skipped: 'disabled' };
+    if (!publishEnabled) return { ok: false, skipped: 'publish-off' };
+    if (typeof getSignal !== 'function') return { ok: false, skipped: 'no-signal-source' };
+    if (publishing) return { ok: false, skipped: 'busy' };
+    const attempts = vipAttemptsFor(at, timeZone);
+    if (!attempts.length) return { ok: true, skipped: 'no-slot' };
+    publishing = true;
+    try {
+      const results = [];
+      for (const slot of attempts) {
+        results.push(await publishAttempt(slot, at));
+      }
+      const posted = results.filter((r) => r.posted);
+      if (posted.length) {
+        return { ok: true, posted: true, postedCount: posted.length,
+                 chartPosted: posted.some((r) => r.chartPosted),
+                 slot: posted[0].slot, signalId: posted[0].signalId,
+                 attempts: results };
+      }
+      // Sem publicação: devolve a razão mais útil (a primeira que não
+      // seja só "já publicado"), mantendo todas em attempts.
+      const main = results.find((r) => r.skipped && r.skipped !== 'already-posted')
+        || results[0];
+      return { ...main, attempts: results };
     } finally {
       publishing = false;
     }
@@ -957,11 +1164,12 @@ export function createTelegramVip(options = {}) {
   }
 
   // Fecha a operação: mensagem "à espera do próximo sinal" + foto do
-  // gráfico real do fecho, cada uma uma única vez (reclamadas na BD antes
-  // de enviar). Se a foto falhar (fonte de velas em baixo), a reclamação é
+  // gráfico real do fecho (COMPLETO) + imagem final OPERAÇÃO ENCERRADA,
+  // cada uma uma única vez (reclamadas na BD antes de enviar). Se uma
+  // foto falhar (fonte de velas ou Telegram em baixo), a reclamação é
   // libertada e o monitor tenta outra vez no ciclo seguinte — a operação
-  // já fechada com chart_sent=0 volta a ser apanhada. Devolve quantas
-  // mensagens saíram nesta chamada.
+  // já fechada com chart_sent=0 ou result_image_sent=0 volta a ser
+  // apanhada. Devolve quantas mensagens saíram nesta chamada.
   async function closeTrade(trade, outcome, price = null) {
     let sent = 0;
     if (!Number(trade.close_notified)) {
@@ -994,6 +1202,9 @@ export function createTelegramVip(options = {}) {
     trade.status = 'CLOSED';
     trade.outcome = outcome;
     trade.result_r = resultR;
+    if (Number.isFinite(Number(price)) && price !== null) {
+      trade.closed_price = Number(price);
+    }
     if (!Number(trade.chart_sent)) {
       if (!chartEnabled || typeof getCandles !== 'function') {
         await q('UPDATE telegram_vip_trades SET chart_sent=1, updated_at=? WHERE signal_id=?',
@@ -1020,6 +1231,35 @@ export function createTelegramVip(options = {}) {
         }
       }
     }
+    // Imagem final de resultado, sempre depois da foto COMPLETO e uma
+    // única vez por fecho (TP3/SL/breakeven/stop protegido).
+    if (!Number(trade.result_image_sent)) {
+      if (!chartEnabled) {
+        await q('UPDATE telegram_vip_trades SET result_image_sent=1, updated_at=? WHERE signal_id=?',
+                [nowFn().toISOString(), trade.signal_id]).catch(() => {});
+        trade.result_image_sent = 1;
+      } else {
+        await q('UPDATE telegram_vip_trades SET result_image_sent=1, updated_at=? WHERE signal_id=?',
+                [nowFn().toISOString(), trade.signal_id]);
+        try {
+          if (await sendClosedResultImage(trade, outcome,
+                trade.closed_price ?? price, resultR)) {
+            trade.result_image_sent = 1;
+            sent++;
+          } else {
+            await q('UPDATE telegram_vip_trades SET result_image_sent=0, updated_at=? WHERE signal_id=?',
+                    [nowFn().toISOString(), trade.signal_id]).catch(() => {});
+            trade.result_image_sent = 0;
+          }
+        } catch (e) {
+          await q('UPDATE telegram_vip_trades SET result_image_sent=0, updated_at=? WHERE signal_id=?',
+                  [nowFn().toISOString(), trade.signal_id]).catch(() => {});
+          trade.result_image_sent = 0;
+          logError(`imagem OPERAÇÃO ENCERRADA falhou (${trade.asset} ${outcome}); ` +
+                   `tento outra vez no próximo ciclo: ${e.message}`);
+        }
+      }
+    }
     log(`operação VIP fechada (${outcome}): ${trade.asset} ${trade.direction} entry ${trade.entry}.`);
     return sent;
   }
@@ -1035,30 +1275,45 @@ export function createTelegramVip(options = {}) {
     let alerts = 0;
     try {
       await ensureTables();
-      // Ativas + fechadas com a foto do gráfico ainda por enviar (retry).
+      // Ativas + fechadas com foto do gráfico ou imagem final ainda por
+      // enviar (retry sem duplicar o que já saiu).
       const trades = await q(
         `SELECT * FROM telegram_vip_trades
           WHERE status='ACTIVE'
-             OR (status='CLOSED' AND COALESCE(chart_sent,0)=0
+             OR (status='CLOSED'
+                 AND (COALESCE(chart_sent,0)=0 OR COALESCE(result_image_sent,0)=0)
                  AND (tp3_hit=1 OR sl_hit=1 OR outcome IS NOT NULL))
           ORDER BY created_at`);
       if (!trades.length) return { ok: true, alerts: 0, active: 0 };
 
       // Preço uma vez por ativo (mesmas fontes reais do site), só p/ ativas.
+      // Preço por ativo E classe de fonte da operação: uma operação PAXG
+      // antiga continua vigiada em PAXG e uma OKX em OKX — nunca mistura.
       const prices = {};
-      for (const asset of [...new Set(trades.filter((t) => t.status === 'ACTIVE')
-                                            .map((t) => t.asset))]) {
+      const priceKey = (t) => `${t.asset}|${sourceClassFor(t.source) || 'auto'}`;
+      const wanted = new Map();
+      for (const t of trades.filter((x) => x.status === 'ACTIVE')) {
+        if (!wanted.has(priceKey(t))) wanted.set(priceKey(t), t);
+      }
+      for (const [key, rep] of wanted) {
+        const asset = rep.asset;
         if (asset === 'XAUUSD' && !isGoldMarketOpen(at)) {
-          prices[asset] = { closed: true };
+          prices[key] = { closed: true };
           continue;
         }
         try {
-          const r = await getPrice(asset);
+          const r = await getPrice(asset, rep.source || null);
           const price = Number(r?.price ?? r);
           if (!Number.isFinite(price) || price <= 0) throw new Error('preço inválido da fonte');
-          prices[asset] = { price, source: r?.source || null };
+          const gotClass = sourceClassFor(r?.source);
+          const wantClass = sourceClassFor(rep.source);
+          if (wantClass && gotClass && wantClass !== gotClass) {
+            throw new Error(`fonte do preço (${r.source}) difere da operação (${rep.source})`);
+          }
+          prices[key] = { price, source: r?.source || null,
+                          sourceWarning: r?.sourceWarning || sourceWarningFor(r?.source) };
         } catch (e) {
-          prices[asset] = { error: sanitize(e.message) };
+          prices[key] = { error: sanitize(e.message) };
           logError(`preço ${asset} indisponível (sem avisos TP/SL neste ciclo): ${e.message}`);
         }
       }
@@ -1081,7 +1336,7 @@ export function createTelegramVip(options = {}) {
               trade.closed_price ?? null);
             continue;
           }
-          const info = prices[trade.asset];
+          const info = prices[`${trade.asset}|${sourceClassFor(trade.source) || 'auto'}`];
           if (!info || info.closed || info.error) continue; // mercado fechado/fonte falhou
           const price = info.price;
           const long = trade.direction === 'BUY';
@@ -1115,8 +1370,8 @@ export function createTelegramVip(options = {}) {
                     [outcome, trade.signal_id]).catch(() => {});
             trade.outcome = outcome;
             await claimAndSend(trade, 'sl_hit',
-              outcome === 'SL' ? formatSlAlert(trade, price)
-                               : formatProtectedAlert(trade, outcome, price));
+              outcome === 'SL' ? formatSlAlert(trade, price, info.source)
+                               : formatProtectedAlert(trade, outcome, price, info.source));
             alerts++;
             alerts += await closeTrade(trade, outcome, price);
             continue;
@@ -1126,7 +1381,7 @@ export function createTelegramVip(options = {}) {
             const target = Number(trade[`tp${level}`]);
             const hit = long ? price >= target : price <= target;
             if (!hit) break; // níveis são sequenciais
-            await claimAndSend(trade, `tp${level}_hit`, formatTpAlert(trade, level, price));
+            await claimAndSend(trade, `tp${level}_hit`, formatTpAlert(trade, level, price, info.source));
             alerts++;
             if (level === 1) {
               trade.active_stop = Number(trade.entry);
