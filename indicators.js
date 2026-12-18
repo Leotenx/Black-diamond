@@ -14,14 +14,20 @@
 //     OBV, MFI e VWAP da sessão
 //   níveis/estrutura: suporte/resistência de swings, pivots clássicos,
 //     Donchian, Fibonacci, HH/HL/LH/LL, BOS/CHoCH, liquidity sweep,
-//     FVG, order block, divergência RSI e padrões de vela de confirmação
+//     FVG, order block, divergência RSI, padrões de vela de confirmação
+//     e qualidade do rompimento (corpo/fecho/pavio da vela fechada)
 // Fora por redundância: Ichimoku (lagging e sobrepõe EMA/estrutura),
 // RSI estocástico (sobrepõe RSI+Stochastic) e dezenas de osciladores
 // iguais — mais indicadores iguais não é mais profissional, é overfitting.
 //
 // Gestão de risco dos níveis: SL 1.6× ATR (aprovado 16/12/2026), chão
-// 0.13% e teto 2% do preço; TP1/TP2/TP3 a 1:1/1:2/1:3 dessa distância.
-// Aviso honesto: SL mais longe = perda maior quando bate.
+// 0.13% e teto 2% do preço; alarga para além da estrutura (suporte/
+// resistência, zona demanda/oferta, nível do reteste/rompimento +
+// buffer 0,1× ATR) só se ficar <=2,4× ATR. TP1/TP2/TP3 a 1:1/1:2/1:3
+// do risco real. Aviso honesto: SL mais longe = perda maior quando bate.
+// Padrões sempre com contexto/localização/confirmação, nunca isolados;
+// entrada por confirmação de rompimento ou pullback+reteste quando
+// existirem, sem os tornar obrigatórios (não fechar demais).
 export const BOT_VERSION = '5.0';
 export const SL_ATR_MULTIPLIER = 1.6;
 export const SL_MIN_PCT = 0.0013;
@@ -278,6 +284,373 @@ const swings = (cs, k = 3) => {
   return { hi, lo };
 };
 
+// Qualidade do rompimento na vela FECHADA de confirmação (regra da
+// foto do Leomonde, traduzida sem promessas): só há tentativa quando a
+// vela atravessa um nível que estava do outro lado do fecho anterior
+// (resistência/Donchian/swing para cima, suporte para baixo).
+//   FORTE: corpo >= 55% do range, fecho >= 0,10× ATR além do nível,
+//     pavio de rejeição <= 25% do range e fecho no quarto extremo da
+//     vela na direção do rompimento — confirma a entrada.
+//   FRACO: fecho de volta dentro do nível ou < 0,08× ATR além dele
+//     (sem deslocamento), corpo < 35% do range, pavio de rejeição
+//     > 35% do range, vela contra a direção, doji no nível ou padrão
+//     engulfing/pin bar contra — NÃO entrar nesse rompimento (VIP retém).
+//   MODERADO: tentativa que não é forte nem fraca — neutro, não veta
+//     (para o filtro não fechar demais). Sem tentativa = 'none', neutro:
+//     entradas de tendência/pullback sem rompimento não são travadas.
+export function classifyBreakoutCandle({ candle, previousClose = null, atr: atrVal = null,
+                                         resistance = null, support = null, pattern = null } = {}) {
+  const none = { direction: null, quality: 'none', level: null, bodyRatio: null,
+                 displacementAtr: null, rejectionWickRatio: null, reasons: [] };
+  if (!candle || ![candle.o, candle.h, candle.l, candle.c].every(Number.isFinite)) return none;
+  const range = Math.max(candle.h - candle.l, 1e-9);
+  const bodyRatio = Math.abs(candle.c - candle.o) / range;
+  const scale = Number.isFinite(atrVal) && atrVal > 0 ? atrVal : range;
+  const prev = Number.isFinite(previousClose) ? previousClose : candle.o;
+  const attempts = [];
+  if (Number.isFinite(resistance) && candle.h > resistance &&
+      (prev <= resistance || candle.o <= resistance)) {
+    attempts.push({ direction: 'bullish', level: resistance, s: 1,
+                    rejection: (candle.h - Math.max(candle.o, candle.c)) / range,
+                    closeFromExtreme: (candle.h - candle.c) / range });
+  }
+  if (Number.isFinite(support) && candle.l < support &&
+      (prev >= support || candle.o >= support)) {
+    attempts.push({ direction: 'bearish', level: support, s: -1,
+                    rejection: (Math.min(candle.o, candle.c) - candle.l) / range,
+                    closeFromExtreme: (candle.c - candle.l) / range });
+  }
+  if (!attempts.length) return { ...none, bodyRatio: +bodyRatio.toFixed(3) };
+  // Vela gigante que atravessa os dois lados: vale o lado do corpo.
+  const att = attempts.length === 1 ? attempts[0]
+    : attempts.find((x) => x.s * (candle.c - candle.o) > 0) || attempts[0];
+  const displacementAtr = att.s * (candle.c - att.level) / scale;
+  const aligned = att.s * (candle.c - candle.o) > 0;
+  const patternAgainst = (att.direction === 'bullish' && pattern?.startsWith('bearish')) ||
+                         (att.direction === 'bearish' && pattern?.startsWith('bullish'));
+  const patternFavor = (att.direction === 'bullish' && pattern?.startsWith('bullish')) ||
+                       (att.direction === 'bearish' && pattern?.startsWith('bearish'));
+  const reasons = [];
+  if (displacementAtr <= 0) reasons.push('fecho de volta dentro do nível');
+  else if (displacementAtr < 0.08) reasons.push('fecho colado ao nível, sem deslocamento');
+  if (bodyRatio < 0.35) reasons.push(`corpo pequeno (${Math.round(bodyRatio * 100)}% do range)`);
+  if (att.rejection > 0.35) reasons.push(`pavio de rejeição grande (${Math.round(att.rejection * 100)}% do range)`);
+  if (!aligned) reasons.push('vela contra a direção do rompimento');
+  if (pattern === 'doji') reasons.push('doji no nível — indecisão/exaustão');
+  if (patternAgainst) reasons.push(`padrão contra (${pattern})`);
+  let quality = 'moderate';
+  if (reasons.length) quality = 'weak';
+  else if (bodyRatio >= 0.55 && displacementAtr >= 0.10 &&
+           att.rejection <= 0.25 && att.closeFromExtreme <= 0.25) {
+    quality = 'strong';
+    reasons.push(`corpo ${Math.round(bodyRatio * 100)}% do range, fecho ${displacementAtr.toFixed(2)}× ATR além do nível`);
+    if (patternFavor) reasons.push(`padrão a favor (${pattern})`);
+  }
+  return { direction: att.direction, quality, level: att.level,
+           bodyRatio: +bodyRatio.toFixed(3),
+           displacementAtr: +displacementAtr.toFixed(3),
+           rejectionWickRatio: +att.rejection.toFixed(3), reasons };
+}
+
+// Padrões de vela com contexto/localização/confirmação — nunca isolados
+// (fotos do Leomonde: estrela da manhã/noite, três soldados/corvos, três
+// métodos, bebé abandonado, top 5 gatilhos e marubozu/martelo invertido).
+// strength 'strong' só com contexto (movimento prévio contrário/a favor,
+// localização junto a suporte/resistência ou rompimento estrutural) E
+// confirmação no fecho da última vela fechada; sem isso é 'moderate'
+// (pontua pouco e não veta no VIP). Bebé abandonado exige gap REAL entre
+// corpos — sem gap nas velas, não se inventa o padrão. Marubozu só conta
+// em rompimento estrutural (fecho além de Donchian/swing na direção).
+export function detectCandlePattern(candles, context = {}) {
+  const none = { pattern: null, direction: null, strength: null, context: [] };
+  if (!Array.isArray(candles) || candles.length < 2) return none;
+  const cs = candles.filter((c) => c && [c.o, c.h, c.l, c.c].every(Number.isFinite));
+  if (cs.length < 2) return none;
+  const atrVal = Number(context.atr) > 0 ? Number(context.atr) : null;
+  const body = (c) => Math.abs(c.c - c.o);
+  const range = (c) => Math.max(c.h - c.l, 1e-9);
+  const upper = (c) => c.h - Math.max(c.o, c.c);
+  const lower = (c) => Math.min(c.o, c.c) - c.l;
+  const bull = (c) => c.c > c.o, bear = (c) => c.c < c.o;
+  const bodyRatio = (c) => body(c) / range(c);
+  const closePos = (c) => (c.c - c.l) / range(c); // 1 = fecho no topo
+  const last = cs.at(-1), prev = cs.at(-2);
+  const scale = atrVal || range(last);
+  // Movimento prévio (antes das velas do padrão) em ATR.
+  const priorMove = (cs.at(-3).c - cs[Math.max(0, cs.length - 8)].c) / scale;
+  const priorDown = priorMove <= -0.8, priorUp = priorMove >= 0.8;
+  const support = Number(context.support), resistance = Number(context.resistance);
+  const nearSupport = Number.isFinite(support) && atrVal &&
+    last.c - support <= 0.8 * atrVal && last.c >= support - 0.2 * atrVal;
+  const nearResistance = Number.isFinite(resistance) && atrVal &&
+    resistance - last.c <= 0.8 * atrVal && last.c <= resistance + 0.2 * atrVal;
+  const structural = context.structuralBreakout || null; // 'bullish'|'bearish'|null
+  const make = (pattern, direction, strong, why) => ({
+    pattern, direction, strength: strong ? 'strong' : 'moderate',
+    context: why.filter(Boolean),
+  });
+  const ctxBull = [priorDown && 'após queda', nearSupport && 'junto ao suporte',
+                   structural === 'bullish' && 'rompimento estrutural para cima'];
+  const ctxBear = [priorUp && 'após subida', nearResistance && 'junto à resistência',
+                   structural === 'bearish' && 'rompimento estrutural para baixo'];
+  const hasCtxBull = ctxBull.some(Boolean), hasCtxBear = ctxBear.some(Boolean);
+
+  if (cs.length >= 3) {
+    const [c1, c2, c3] = cs.slice(-3);
+    const mid1 = (c1.o + c1.c) / 2;
+    // Bebé abandonado: doji com gap real dos dois lados.
+    const doji2 = bodyRatio(c2) < 0.1;
+    if (bear(c1) && doji2 && bull(c3) &&
+        Math.max(c2.o, c2.c) < Math.min(c1.o, c1.c) &&
+        Math.min(c3.o, c3.c) > Math.max(c2.o, c2.c) && c3.c > mid1) {
+      return make('bullish abandoned baby', 'bullish', hasCtxBull || c3.c > c1.o,
+                  [...ctxBull, 'gap real dos dois lados do doji']);
+    }
+    if (bull(c1) && doji2 && bear(c3) &&
+        Math.min(c2.o, c2.c) > Math.max(c1.o, c1.c) &&
+        Math.max(c3.o, c3.c) < Math.min(c2.o, c2.c) && c3.c < mid1) {
+      return make('bearish abandoned baby', 'bearish', hasCtxBear || c3.c < c1.o,
+                  [...ctxBear, 'gap real dos dois lados do doji']);
+    }
+    // Estrela da manhã/noite.
+    if (bear(c1) && bodyRatio(c1) >= 0.45 && body(c2) <= 0.35 * body(c1) &&
+        bull(c3) && c3.c > mid1 && body(c3) >= 0.45 * body(c1)) {
+      return make('bullish morning star', 'bullish', hasCtxBull,
+                  [...ctxBull, 'fecho acima do meio da 1ª vela']);
+    }
+    if (bull(c1) && bodyRatio(c1) >= 0.45 && body(c2) <= 0.35 * body(c1) &&
+        bear(c3) && c3.c < mid1 && body(c3) >= 0.45 * body(c1)) {
+      return make('bearish evening star', 'bearish', hasCtxBear,
+                  [...ctxBear, 'fecho abaixo do meio da 1ª vela']);
+    }
+    // Três soldados brancos / três corvos pretos.
+    const soldiers = [c1, c2, c3].every((c) => bull(c) && bodyRatio(c) >= 0.45 &&
+      upper(c) / range(c) <= 0.3) && c2.c > c1.c && c3.c > c2.c &&
+      c2.o > c1.o && c2.o < c1.c && c3.o > c2.o && c3.o < c2.c;
+    if (soldiers) {
+      return make('bullish three white soldiers', 'bullish',
+                  structural === 'bullish' || priorUp || nearSupport,
+                  [...ctxBull, priorUp && 'continuação de alta']);
+    }
+    const crows = [c1, c2, c3].every((c) => bear(c) && bodyRatio(c) >= 0.45 &&
+      lower(c) / range(c) <= 0.3) && c2.c < c1.c && c3.c < c2.c &&
+      c2.o < c1.o && c2.o > c1.c && c3.o < c2.o && c3.o > c2.c;
+    if (crows) {
+      return make('bearish three black crows', 'bearish',
+                  structural === 'bearish' || priorDown || nearResistance,
+                  [...ctxBear, priorDown && 'continuação de baixa']);
+    }
+  }
+  if (cs.length >= 5) {
+    const [c1, c2, c3, c4, c5] = cs.slice(-5);
+    const smalls = [c2, c3, c4];
+    // Três métodos de alta/baixa (continuação).
+    if (bull(c1) && bodyRatio(c1) >= 0.5 && bull(c5) && c5.c > c1.c &&
+        smalls.every((c) => c.h <= c1.h + 0.05 * scale && c.l >= c1.l &&
+                            body(c) <= 0.6 * body(c1)) &&
+        smalls.filter(bear).length >= 2) {
+      return make('bullish rising three methods', 'bullish',
+                  structural === 'bullish' || priorUp,
+                  ['pausa dentro da vela de impulso', 'fecho acima do impulso']);
+    }
+    if (bear(c1) && bodyRatio(c1) >= 0.5 && bear(c5) && c5.c < c1.c &&
+        smalls.every((c) => c.l >= c1.l - 0.05 * scale && c.h <= c1.h &&
+                            body(c) <= 0.6 * body(c1)) &&
+        smalls.filter(bull).length >= 2) {
+      return make('bearish falling three methods', 'bearish',
+                  structural === 'bearish' || priorDown,
+                  ['pausa dentro da vela de impulso', 'fecho abaixo do impulso']);
+    }
+  }
+  // Marubozu: corpo quase sem pavios, SÓ em rompimento estrutural.
+  if (bodyRatio(last) >= 0.9 && upper(last) / range(last) <= 0.06 &&
+      lower(last) / range(last) <= 0.06 && body(last) >= 0.6 * scale) {
+    if (bull(last) && structural === 'bullish') {
+      return make('bullish marubozu', 'bullish', true,
+                  ['rompimento estrutural para cima', 'corpo sem pavios de rejeição']);
+    }
+    if (bear(last) && structural === 'bearish') {
+      return make('bearish marubozu', 'bearish', true,
+                  ['rompimento estrutural para baixo', 'corpo sem pavios de rejeição']);
+    }
+    // Sem rompimento estrutural não é gatilho — cai para engulfing/doji.
+  }
+  // Engolfo de alta/baixa (top 5): forte com corpo dominante + contexto.
+  if (bull(last) && bear(prev) && last.c >= prev.o && last.o <= prev.c) {
+    const strong = body(last) >= 1.2 * body(prev) && bodyRatio(last) >= 0.5 &&
+      (hasCtxBull || last.c > prev.h);
+    return make('bullish engulfing', 'bullish', strong,
+                [...ctxBull, last.c > prev.h && 'fecho acima do máximo anterior']);
+  }
+  if (bear(last) && bull(prev) && last.c <= prev.o && last.o >= prev.c) {
+    const strong = body(last) >= 1.2 * body(prev) && bodyRatio(last) >= 0.5 &&
+      (hasCtxBear || last.c < prev.l);
+    return make('bearish engulfing', 'bearish', strong,
+                [...ctxBear, last.c < prev.l && 'fecho abaixo do mínimo anterior']);
+  }
+  // Dark cloud cover (venda) / piercing line (compra), simétricos:
+  // abertura além do extremo anterior e fecho além do meio do corpo
+  // anterior, com contexto/localização.
+  if (bull(prev) && bodyRatio(prev) >= 0.45 && bear(last) &&
+      last.o > prev.c && last.c < (prev.o + prev.c) / 2 && last.c > prev.o) {
+    return make('bearish dark cloud cover', 'bearish',
+                hasCtxBear || last.o > prev.h,
+                [...ctxBear, 'fecho abaixo do meio do corpo comprador anterior']);
+  }
+  if (bear(prev) && bodyRatio(prev) >= 0.45 && bull(last) &&
+      last.o < prev.c && last.c > (prev.o + prev.c) / 2 && last.c < prev.o) {
+    return make('bullish piercing line', 'bullish',
+                hasCtxBull || last.o < prev.l,
+                [...ctxBull, 'fecho acima do meio do corpo vendedor anterior']);
+  }
+  // Martelo SÓ confirmado pela vela seguinte: martelo na vela anterior
+  // (após queda/junto ao suporte) + vela atual compradora a fechar acima
+  // do corpo do martelo. Martelo na última vela, sem vela seguinte, é
+  // apenas moderado/não confirmado (ver abaixo).
+  const prevLongLower = lower(prev) >= 2 * Math.max(body(prev), 1e-9) &&
+    lower(prev) / range(prev) > 0.55 && upper(prev) / range(prev) <= 0.15;
+  if (prevLongLower && (priorDown || nearSupport) && bull(last) &&
+      last.c > Math.max(prev.o, prev.c) && closePos(last) >= 0.5) {
+    return make('bullish hammer', 'bullish', true,
+                [...ctxBull, 'martelo confirmado pela vela seguinte compradora']);
+  }
+  if (prevLongLower && (priorUp || nearResistance) && bear(last) &&
+      last.c < Math.min(prev.o, prev.c) && closePos(last) <= 0.5) {
+    return make('bearish hanging man', 'bearish', true,
+                [...ctxBear, 'enforcado confirmado pela vela seguinte vendedora']);
+  }
+  // Martelo / enforcado: mesma forma, contexto decide. Martelo invertido
+  // e estrela cadente idem (pavio superior longo).
+  const longLower = lower(last) >= 2 * Math.max(body(last), 1e-9) &&
+    lower(last) / range(last) > 0.55 && upper(last) / range(last) <= 0.15;
+  const longUpper = upper(last) >= 2 * Math.max(body(last), 1e-9) &&
+    upper(last) / range(last) > 0.55 && lower(last) / range(last) <= 0.15;
+  if (longLower && (priorDown || nearSupport) && closePos(last) >= 0.5) {
+    // Sem vela seguinte ainda: não confirmado, nunca forte isolado.
+    return make('bullish hammer', 'bullish', false,
+                [...ctxBull, 'martelo à espera de confirmação da vela seguinte']);
+  }
+  if (longLower && (priorUp || nearResistance)) {
+    // Enforcado na última vela, sem vela seguinte vendedora: moderado.
+    return make('bearish hanging man', 'bearish', false,
+                [...ctxBear, 'enforcado à espera de confirmação da vela seguinte']);
+  }
+  if (longUpper && (priorDown || nearSupport)) {
+    return make('bullish inverted hammer', 'bullish', bull(last),
+                [...ctxBull, bull(last) ? 'fecho comprador confirma a rejeição' : 'sem confirmação compradora ainda']);
+  }
+  if (longUpper && (priorUp || nearResistance) && closePos(last) <= 0.5) {
+    return make('bearish shooting star', 'bearish', bear(last) || closePos(last) <= 0.35,
+                [...ctxBear, 'rejeição de preços altos com fecho na metade inferior']);
+  }
+  if (lower(last) > body(last) * 2 && lower(last) / range(last) > 0.55) {
+    return make('bullish pin bar', 'bullish', hasCtxBull && closePos(last) >= 0.5, ctxBull);
+  }
+  if (upper(last) > body(last) * 2 && upper(last) / range(last) > 0.55) {
+    return make('bearish pin bar', 'bearish', hasCtxBear && closePos(last) <= 0.5, ctxBear);
+  }
+  if (bodyRatio(last) < 0.1) {
+    return { pattern: 'doji', direction: null, strength: 'moderate', context: [] };
+  }
+  return none;
+}
+
+// Pullback + reteste confirmado do nível rompido (foto: "Retest Entry"):
+// nas últimas ~12 velas fechadas houve fecho além do nível (máximo/mínimo
+// das 20 anteriores), o preço voltou a testar o nível (dentro de
+// 0,25× ATR) sem fechar de volta para dentro, e a última vela fechada
+// confirma na direção do rompimento. Sem reteste real, devolve null —
+// entrada de tendência sem reteste continua possível (não fechar demais).
+export function detectRetest(candles, atrVal = null) {
+  if (!Array.isArray(candles) || candles.length < 23) return null;
+  const cs = candles;
+  const last = cs.at(-1);
+  const scale = Number(atrVal) > 0 ? Number(atrVal) : Math.max(last.h - last.l, 1e-9);
+  for (let i = cs.length - 2; i >= Math.max(20, cs.length - 12); i--) {
+    const prior = cs.slice(i - 20, i);
+    const resistance = Math.max(...prior.map((c) => c.h));
+    const support = Math.min(...prior.map((c) => c.l));
+    const after = cs.slice(i + 1);
+    if (cs[i].c > resistance + 0.08 * scale && after.length >= 1) {
+      const tested = after.some((c) => c.l <= resistance + 0.25 * scale);
+      const held = after.every((c) => c.c > resistance - 0.08 * scale);
+      if (tested && held && last.c > resistance && last.c > last.o &&
+          last.c >= cs.at(-2).c) {
+        return { direction: 'bullish', level: resistance, status: 'confirmed',
+                 breakoutCandlesAgo: cs.length - 1 - i };
+      }
+    }
+    if (cs[i].c < support - 0.08 * scale && after.length >= 1) {
+      const tested = after.some((c) => c.h >= support - 0.25 * scale);
+      const held = after.every((c) => c.c < support + 0.08 * scale);
+      if (tested && held && last.c < support && last.c < last.o &&
+          last.c <= cs.at(-2).c) {
+        return { direction: 'bearish', level: support, status: 'confirmed',
+                 breakoutCandlesAgo: cs.length - 1 - i };
+      }
+    }
+  }
+  return null;
+}
+
+
+// Zonas de demanda/oferta: base de consolidação (2–5 velas de range
+// pequeno) seguida de impulso forte para longe (>=1,5× ATR em até 3
+// velas). Zona invalidada se o fecho atravessar a borda afastada.
+// Devolve a demanda válida mais próxima abaixo e a oferta acima, com
+// distância em ATR — sem zonas inventadas sem base+impulso reais.
+export function detectSupplyDemand(candles, atrVal = null) {
+  const out = { demand: null, supply: null };
+  if (!Array.isArray(candles) || candles.length < 30) return out;
+  const cs = candles, price = cs.at(-1).c;
+  const scale = Number(atrVal) > 0 ? Number(atrVal)
+    : Math.max(cs.at(-1).h - cs.at(-1).l, 1e-9);
+  for (let end = cs.length - 4; end >= Math.max(5, cs.length - 60); end--) {
+    for (let len = 2; len <= 5 && end - len + 1 >= 0; len++) {
+      const base = cs.slice(end - len + 1, end + 1);
+      const hi = Math.max(...base.map((c) => c.h));
+      const lo = Math.min(...base.map((c) => c.l));
+      if (hi - lo > 1.2 * scale) continue;
+      const after = cs.slice(end + 1, end + 4);
+      if (!after.length) continue;
+      const impulseUp = Math.max(...after.map((c) => c.c)) - hi;
+      const impulseDown = lo - Math.min(...after.map((c) => c.c));
+      const since = cs.slice(end + 1);
+      if (impulseUp >= 1.5 * scale && !out.demand && price > lo &&
+          since.every((c) => c.c > lo - 0.1 * scale)) {
+        out.demand = { low: lo, high: hi,
+                       distanceAtr: +Math.max(0, (price - hi) / scale).toFixed(2) };
+      }
+      if (impulseDown >= 1.5 * scale && !out.supply && price < hi &&
+          since.every((c) => c.c < hi + 0.1 * scale)) {
+        out.supply = { low: lo, high: hi,
+                       distanceAtr: +Math.max(0, (lo - price) / scale).toFixed(2) };
+      }
+    }
+    if (out.demand && out.supply) break;
+  }
+  return out;
+}
+
+// Rejeição de suporte/resistência com vela de confirmação: pavio além
+// do nível, fecho de volta para dentro e corpo/fecho na direção da
+// rejeição. Sem fecho de confirmação não conta.
+export function detectLevelRejection(candle, support = null, resistance = null, atrVal = null) {
+  if (!candle || ![candle.o, candle.h, candle.l, candle.c].every(Number.isFinite)) return null;
+  const range = Math.max(candle.h - candle.l, 1e-9);
+  const scale = Number(atrVal) > 0 ? Number(atrVal) : range;
+  const closePos = (candle.c - candle.l) / range;
+  if (Number.isFinite(support) && candle.l < support - 0.05 * scale &&
+      candle.c > support && candle.c > candle.o && closePos >= 0.55) {
+    return { direction: 'bullish', level: support };
+  }
+  if (Number.isFinite(resistance) && candle.h > resistance + 0.05 * scale &&
+      candle.c < resistance && candle.c < candle.o && closePos <= 0.45) {
+    return { direction: 'bearish', level: resistance };
+  }
+  return null;
+}
+
 export function analyze(asset, tf, cs, options = {}) {
   const now = Number(options.now);
   const quality = validateCandles(cs, tf, Number.isFinite(now) ? now : undefined);
@@ -367,19 +740,8 @@ export function analyze(asset, tf, cs, options = {}) {
     const r1 = rsiVals[offset + p1.i], r2 = rsiVals[offset + p2.i];
     if (p2.p < p1.p && r1 !== null && r2 !== null && r2 > r1 + 3) divergence = 'bullish';
   }
-  // Padrão da vela de confirmação.
   const prevCandle = closed.at(-2);
   const body = Math.abs(confirm.c - confirm.o), candleRange = Math.max(confirm.h - confirm.l, 1e-9);
-  const upperWick = confirm.h - Math.max(confirm.o, confirm.c);
-  const lowerWick = Math.min(confirm.o, confirm.c) - confirm.l;
-  let pattern = null;
-  if (prevCandle && confirm.c > confirm.o && prevCandle.c < prevCandle.o &&
-      confirm.c >= prevCandle.o && confirm.o <= prevCandle.c) pattern = 'bullish engulfing';
-  else if (prevCandle && confirm.c < confirm.o && prevCandle.c > prevCandle.o &&
-           confirm.c <= prevCandle.o && confirm.o >= prevCandle.c) pattern = 'bearish engulfing';
-  else if (lowerWick > body * 2 && lowerWick / candleRange > 0.55) pattern = 'bullish pin bar';
-  else if (upperWick > body * 2 && upperWick / candleRange > 0.55) pattern = 'bearish pin bar';
-  else if (body / candleRange < 0.1) pattern = 'doji';
 
   // Suporte/resistência acionáveis: swings agrupados, nível mais próximo.
   const cluster = (levels) => {
@@ -400,6 +762,63 @@ export function analyze(asset, tf, cs, options = {}) {
     ? (nearestResistance - price) / a : null;
   const roomSupportAtr = nearestSupport !== null && a > 0
     ? (price - nearestSupport) / a : null;
+
+  // Padrão de vela com contexto/localização/confirmação (nunca isolado):
+  // estrela da manhã/noite, três soldados/corvos, três métodos, bebé
+  // abandonado (gap real), engolfo, martelo (só forte confirmado pela
+  // vela seguinte), martelo invertido, estrela cadente, enforcado, dark
+  // cloud/piercing e marubozu só em rompimento estrutural.
+  const structuralBreakout = (don.breakout === 'bullish' || bosBull) ? 'bullish'
+    : (don.breakout === 'bearish' || bosBear) ? 'bearish' : null;
+  const patternInfo = detectCandlePattern(closed, {
+    atr: a, support: nearestSupport, resistance: nearestResistance,
+    structuralBreakout,
+  });
+  const pattern = patternInfo.pattern;
+
+  // Nível realmente atravessado pela vela de confirmação (o mais
+  // exigente dos candidatos cruzados), para classificar o rompimento.
+  const crossedResistances = [don.upper, lastHi, pivots?.r1, pivots?.r2]
+    .filter((p) => Number.isFinite(p) && confirm.h > p &&
+                   ((prevCandle?.c ?? confirm.o) <= p || confirm.o <= p));
+  const crossedSupports = [don.lower, lastLo, pivots?.s1, pivots?.s2]
+    .filter((p) => Number.isFinite(p) && confirm.l < p &&
+                   ((prevCandle?.c ?? confirm.o) >= p || confirm.o >= p));
+  const breakout = classifyBreakoutCandle({
+    candle: confirm, previousClose: prevCandle?.c ?? null, atr: a,
+    resistance: crossedResistances.length ? Math.max(...crossedResistances) : null,
+    support: crossedSupports.length ? Math.min(...crossedSupports) : null,
+    pattern: patternInfo.strength === 'strong' || pattern === 'doji' ? pattern : null,
+  });
+  // Rompimento válido: forte + topos/fundos na mesma direção (HH/HL ou
+  // LH/LL) ou BOS alinhado. Liquidez: stops acima do último topo /
+  // abaixo do último fundo (sweep = captura e rejeição; fecho além =
+  // continuação). Reteste, zonas demanda/oferta e rejeição S/R.
+  const breakoutValid = breakout.quality === 'strong' &&
+    ((breakout.direction === 'bullish' && ((hh && hl) || bosBull)) ||
+     (breakout.direction === 'bearish' && ((lh && ll) || bosBear)));
+  const liquidity = { above: lastHi ?? null, below: lastLo ?? null, swept: sweep };
+  const retest = detectRetest(closed, a);
+  const zones = detectSupplyDemand(closed, a);
+  const rejection = detectLevelRejection(confirm, nearestSupport, nearestResistance, a);
+  const zoneFavor = (zones.demand && zones.demand.distanceAtr <= 0.5 &&
+                     confirm.c > confirm.o) ? 'bullish'
+    : (zones.supply && zones.supply.distanceAtr <= 0.5 &&
+       confirm.c < confirm.o) ? 'bearish' : null;
+  // Pullback a confirmar: reteste, zona dourada Fibonacci com vela de
+  // retoma, ou toque na EMA21 nas últimas 3 velas + retoma na direção
+  // do impulso. Força+volume fiável: corpo forte com volume >=1,3×.
+  const ema21Touch = closed.slice(-3).some((c) => Math.abs(c.l - e21) <= 0.5 * a ||
+                                                  Math.abs(c.h - e21) <= 0.5 * a);
+  const pullbackConfirmed = retest ? retest.direction
+    : (fibGoldenZone && ((impulse === 'bullish' && confirm.c > confirm.o) ||
+                         (impulse === 'bearish' && confirm.c < confirm.o))) ? impulse
+    : (ema21Touch && ((e9 > e21 && confirm.c > confirm.o && price > e21) ||
+                      (e9 < e21 && confirm.c < confirm.o && price < e21)))
+      ? (e9 > e21 ? 'bullish' : 'bearish') : null;
+  const volumeConfirmation = volumeReliable && volumeRatio !== null &&
+    volumeRatio >= 1.3 && Math.abs(confirm.c - confirm.o) >= 0.5 * a
+    ? (confirm.c > confirm.o ? 'bullish' : 'bearish') : null;
 
   // ---- Score ponderado por categorias (checklist 5.0) ----
   let score = 0; const reasons = [];
@@ -450,9 +869,36 @@ export function analyze(asset, tf, cs, options = {}) {
     `Pullback na zona dourada Fibonacci 38.2–61.8% (${(retracement * 100).toFixed(0)}%)`);
   if (divergence === 'bullish') add(6, 'Divergência RSI bullish');
   if (divergence === 'bearish') add(-6, 'Divergência RSI bearish');
-  if (pattern?.startsWith('bullish')) add(5, `Vela de confirmação: ${pattern}`);
-  if (pattern?.startsWith('bearish')) add(-5, `Vela de confirmação: ${pattern}`);
+  if (patternInfo.direction) {
+    const pts = patternInfo.strength === 'strong' ? 7 : 3;
+    add(patternInfo.direction === 'bullish' ? pts : -pts,
+        `Padrão ${patternInfo.strength === 'strong' ? 'forte' : 'moderado'}: ${pattern}` +
+        (patternInfo.context.length ? ` (${patternInfo.context.join('; ')})` : ''));
+  }
   if (pattern === 'doji') reasons.push('Vela doji — indecisão');
+  if (retest) add(retest.direction === 'bullish' ? 6 : -6,
+    `Pullback + reteste confirmado do nível ${retest.direction === 'bullish' ? 'rompido para cima' : 'rompido para baixo'} (${retest.level.toFixed(2)})`);
+  if (rejection) add(rejection.direction === 'bullish' ? 6 : -6,
+    `Rejeição ${rejection.direction === 'bullish' ? 'do suporte' : 'da resistência'} com vela de confirmação`);
+  if (zoneFavor) add(zoneFavor === 'bullish' ? 5 : -5,
+    zoneFavor === 'bullish' ? 'Preço em zona de demanda com confirmação compradora'
+                            : 'Preço em zona de oferta com confirmação vendedora');
+  if (pullbackConfirmed && !retest) add(pullbackConfirmed === 'bullish' ? 5 : -5,
+    `Pullback a confirmar na direção ${pullbackConfirmed === 'bullish' ? 'de alta' : 'de baixa'}`);
+  if (volumeConfirmation) add(volumeConfirmation === 'bullish' ? 3 : -3,
+    `Força + volume fiável (${volumeRatio.toFixed(1)}× a mediana) na direção ${volumeConfirmation === 'bullish' ? 'compradora' : 'vendedora'}`);
+  if (breakoutValid) add(breakout.direction === 'bullish' ? 3 : -3,
+    `Rompimento válido com ${breakout.direction === 'bullish' ? 'topos/fundos ascendentes (HH/HL)' : 'topos/fundos descendentes (LH/LL)'} / BOS alinhado`);
+  if (sweep) reasons.push(`Liquidez ${sweep === 'bullish' ? 'abaixo do último fundo capturada e rejeitada' : 'acima do último topo capturada e rejeitada'}`);
+  if (breakout.quality === 'strong') {
+    add(breakout.direction === 'bullish' ? 6 : -6,
+        `Rompimento forte ${breakout.direction === 'bullish' ? 'para cima' : 'para baixo'}: ${breakout.reasons.join('; ')}`);
+  } else if (breakout.quality === 'weak') {
+    add(breakout.direction === 'bullish' ? -6 : 6,
+        `Rompimento fraco ${breakout.direction === 'bullish' ? 'para cima' : 'para baixo'} — não entrar: ${breakout.reasons.join('; ')}`);
+  } else if (breakout.quality === 'moderate') {
+    reasons.push(`Rompimento moderado ${breakout.direction === 'bullish' ? 'para cima' : 'para baixo'} (corpo ${Math.round(breakout.bodyRatio * 100)}% do range) — sem confirmação forte nem rejeição`);
+  }
   // Volatilidade/localização nas bandas
   if (bb.percentB > 0.55 && bb.percentB <= 1) add(3, 'Preço na metade superior das Bollinger');
   else if (bb.percentB < 0.45 && bb.percentB >= 0) add(-3, 'Preço na metade inferior das Bollinger');
@@ -537,11 +983,17 @@ export function analyze(asset, tf, cs, options = {}) {
               vwap !== null ? (price > vwap ? 1 : -1) : 0]),
     levels: vote([pivots ? (price > pivots.pivot ? 1 : -1) : 0,
                   don.breakout === 'bullish' ? 1 : don.breakout === 'bearish' ? -1 : 0,
+                  breakout.quality === 'strong' ? (breakout.direction === 'bullish' ? 1 : -1)
+                    : breakout.quality === 'weak' ? (breakout.direction === 'bullish' ? -1 : 1) : 0,
                   roomAtr !== null && roomAtr >= 0.8 ? s : roomAtr !== null && roomAtr < 0.35 ? -s : 0]),
     structure: vote([(hh && hl) ? 1 : (lh && ll) ? -1 : 0,
                      bosBull ? 1 : bosBear ? -1 : 0,
                      choch === 'bullish' ? 1 : choch === 'bearish' ? -1 : 0,
-                     sweep === 'bullish' ? 1 : sweep === 'bearish' ? -1 : 0]),
+                     sweep === 'bullish' ? 1 : sweep === 'bearish' ? -1 : 0,
+                     breakout.quality === 'strong' ? (breakout.direction === 'bullish' ? 1 : -1) : 0,
+                     retest ? (retest.direction === 'bullish' ? 1 : -1) : 0,
+                     rejection ? (rejection.direction === 'bullish' ? 1 : -1) : 0,
+                     zoneFavor ? (zoneFavor === 'bullish' ? 1 : -1) : 0]),
   };
   const dirWord = dir === 'BUY' ? 'bullish' : 'bearish';
   const againstWord = dir === 'BUY' ? 'bearish' : 'bullish';
@@ -551,10 +1003,55 @@ export function analyze(asset, tf, cs, options = {}) {
     neutral: Object.values(checklist).filter((x) => x === 'neutral').length,
   };
   const label = { bullish: 'alta', bearish: 'baixa', neutral: 'neutro' };
+  const breakoutLabel = breakout.quality === 'strong' ? 'forte'
+    : breakout.quality === 'weak' ? 'fraco — não entrar'
+    : breakout.quality === 'moderate' ? 'moderado' : 'sem rompimento';
+  const entryTrigger = (breakout.quality === 'strong' &&
+      ((dir === 'BUY' && breakout.direction === 'bullish') ||
+       (dir === 'SELL' && breakout.direction === 'bearish')))
+    ? 'confirmação de rompimento'
+    : (retest && ((dir === 'BUY' && retest.direction === 'bullish') ||
+                  (dir === 'SELL' && retest.direction === 'bearish')))
+      ? 'pullback + reteste do nível rompido'
+      : (pullbackConfirmed && ((dir === 'BUY' && pullbackConfirmed === 'bullish') ||
+                               (dir === 'SELL' && pullbackConfirmed === 'bearish')))
+        ? 'pullback a confirmar' : null;
   reasons.unshift(`Checklist 5.0: tendência ${label[checklist.trend]} · momentum ${label[checklist.momentum]} · ` +
-    `estrutura ${label[checklist.structure]} · volume ${label[checklist.volume]} · regime ${regime}`);
+    `estrutura ${label[checklist.structure]} · volume ${label[checklist.volume]} · regime ${regime} · ` +
+    `rompimento ${breakoutLabel}${breakoutValid ? ' válido (HH/HL ou LH/LL)' : ''} · ` +
+    `padrão ${pattern ? `${pattern} (${patternInfo.strength === 'strong' ? 'forte' : 'moderado'})` : 'sem padrão'}` +
+    `${retest ? ` · reteste ${retest.direction === 'bullish' ? 'de alta' : 'de baixa'} confirmado` : ''}` +
+    `${zoneFavor ? ` · zona de ${zoneFavor === 'bullish' ? 'demanda' : 'oferta'}` : ''}` +
+    `${entryTrigger ? ` · gatilho: ${entryTrigger}` : ''}`);
 
-  const slDist = Math.min(Math.max(a * SL_ATR_MULTIPLIER, price * SL_MIN_PCT), price * SL_MAX_PCT);
+  // SL além da estrutura quando isso não alarga absurdamente face a
+  // 1,6× ATR: nível de invalidação (suporte/resistência, borda da zona
+  // demanda/oferta, nível do reteste/rompimento) + buffer 0,1× ATR.
+  // Só alarga se a distância estrutural ficar entre 1,6× e 2,4× ATR
+  // (<=1,5× o risco ATR); mais longe mantém 1,6× ATR e avisa-se na
+  // base do SL. TP1/TP2/TP3 sempre 1:1/1:2/1:3 do risco real.
+  const atrSlDist = Math.min(Math.max(a * SL_ATR_MULTIPLIER, price * SL_MIN_PCT),
+                             price * SL_MAX_PCT);
+  // Nível de invalidação da tese, por prioridade: reteste > rompimento
+  // > borda afastada da zona > suporte/resistência mais próximo.
+  const invalidationPriority = dir === 'BUY'
+    ? [retest?.direction === 'bullish' ? retest.level : null,
+       breakout.direction === 'bullish' ? breakout.level : null,
+       zones.demand?.low, nearestSupport]
+    : [retest?.direction === 'bearish' ? retest.level : null,
+       breakout.direction === 'bearish' ? breakout.level : null,
+       zones.supply?.high, nearestResistance];
+  const structuralLevel = invalidationPriority.find((x) =>
+    Number.isFinite(x) && (dir === 'BUY' ? x < price : x > price)) ?? null;
+  const structuralDist = structuralLevel !== null
+    ? Math.abs(price - structuralLevel) + 0.1 * a : null;
+  const useStructural = structuralDist !== null &&
+    structuralDist > atrSlDist && structuralDist <= 2.4 * a &&
+    structuralDist <= price * SL_MAX_PCT;
+  const slDist = useStructural ? structuralDist : atrSlDist;
+  const stopLossBasis = useStructural ? 'estrutura'
+    : (structuralDist !== null && structuralDist <= atrSlDist
+        ? 'ATR (já além da estrutura)' : 'ATR');
   const entry = price, sl = entry - s * slDist;
   const tp1 = entry + s * slDist, tp2 = entry + s * slDist * 2, tp3 = entry + s * slDist * 3;
   const confidence = Math.min(95, Math.round(50 + Math.abs(score) / 2));
@@ -569,7 +1066,7 @@ export function analyze(asset, tf, cs, options = {}) {
     entry: fmt(entry), stopLoss: fmt(sl),
     takeProfit1: fmt(tp1), takeProfit2: fmt(tp2), takeProfit3: fmt(tp3),
     riskReward: '1:1 / 1:2 / 1:3', confidenceScore: confidence, score,
-    reasons, status: 'ACTIVE', checklist, checklistSummary,
+    reasons, status: 'ACTIVE', checklist, checklistSummary, breakout,
     createdAt: new Date(Number.isFinite(now) ? now : last.t).toISOString(),
     dataQuality: quality,
     indicators: {
@@ -598,6 +1095,26 @@ export function analyze(asset, tf, cs, options = {}) {
         : 'Mista / transição (possível CHOCH a vigiar)',
       bos: bosBull ? 'bullish' : bosBear ? 'bearish' : null, choch,
       sweep, fvg, orderBlock: ob, divergence, pattern,
+      patternDirection: patternInfo.direction,
+      patternStrength: patternInfo.strength, patternContext: patternInfo.context,
+      breakoutValid, entryTrigger,
+      retestDirection: retest?.direction ?? null, retestLevel: fmt(retest?.level),
+      rejectionDirection: rejection?.direction ?? null,
+      rejectionLevel: fmt(rejection?.level),
+      demandZone: zones.demand ? { low: fmt(zones.demand.low), high: fmt(zones.demand.high),
+                                   distanceAtr: zones.demand.distanceAtr } : null,
+      supplyZone: zones.supply ? { low: fmt(zones.supply.low), high: fmt(zones.supply.high),
+                                   distanceAtr: zones.supply.distanceAtr } : null,
+      zoneFavor, pullbackConfirmed, volumeConfirmation,
+      liquidityAbove: fmt(liquidity.above), liquidityBelow: fmt(liquidity.below),
+      liquiditySwept: liquidity.swept,
+      stopLossBasis, structuralLevel: fmt(structuralLevel),
+      riskAtr: a > 0 ? +(slDist / a).toFixed(2) : null,
+      breakoutQuality: breakout.quality, breakoutDirection: breakout.direction,
+      breakoutLevel: fmt(breakout.level), breakoutBodyRatio: breakout.bodyRatio,
+      breakoutDisplacementAtr: breakout.displacementAtr,
+      breakoutRejectionWickRatio: breakout.rejectionWickRatio,
+      breakoutReasons: breakout.reasons,
       regime, volatilityPercentile, atrPct: +(atrPct * 100).toFixed(3),
       volumeReliable, volumeRatio: volumeRatio === null ? null : +volumeRatio.toFixed(2),
       obvSlope: obvInfo.slope === null ? null : +obvInfo.slope.toFixed(2),

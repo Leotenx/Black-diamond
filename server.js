@@ -138,6 +138,9 @@ async function vipPrice(asset,preferredSource=null){
  assertCandles(cs,'30m'); // preço stale não dispara TP/SL
  return{price,source,sourceClass,sourceWarning};
 }
+// Notícias RSS + calendário/blackout: instanciar antes do VIP e de
+// /api/news (sem isto, newsService fica undefined e a aba parte).
+const newsService=createNewsService();
 const telegramVip=createTelegramVip({q,env:process.env,getSignal:vipSignal,getPrice:vipPrice,getCandles:vipCandles,getBlackout:(at)=>newsService.getBlackout(at)});
 const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.jpg':'image/jpeg','.png':'image/png','.json':'application/json','.webmanifest':'application/manifest+json'};
 export const server=http.createServer(async(req,res)=>{

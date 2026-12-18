@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   analyze, validateCandles, ema, rsiSeries, atr, macd, adx, supertrend,
   stochastic, cci, bollinger, keltner, donchian, classicPivots,
-  obv, mfi, sessionVwap, BOT_VERSION,
+  obv, mfi, sessionVwap, BOT_VERSION, classifyBreakoutCandle,
 } from './indicators.js';
 
 const candle = (t, c, v = 100, spread = 1) =>
@@ -97,4 +97,214 @@ test('qualidade de dados: stale/inválido lança, nunca inventa sinal', () => {
   bad[50] = { ...bad[50], h: bad[50].l - 1 };
   assert.equal(validateCandles(bad, '30m').ok, false);
   assert.equal(validateCandles(cs.slice(0, 20), '30m').ok, false);
+});
+
+test('rompimento forte: corpo >=55%, fecho além do nível, pavio pequeno', () => {
+  const up = classifyBreakoutCandle({
+    candle: { o: 99, h: 103.2, l: 98.8, c: 103 }, previousClose: 99,
+    atr: 4, resistance: 101, pattern: 'bullish engulfing' });
+  assert.equal(up.quality, 'strong');
+  assert.equal(up.direction, 'bullish');
+  assert.ok(up.bodyRatio >= 0.55 && up.displacementAtr >= 0.10);
+  const down = classifyBreakoutCandle({
+    candle: { o: 101, h: 101.2, l: 96.8, c: 97 }, previousClose: 101,
+    atr: 4, support: 99, pattern: 'bearish engulfing' });
+  assert.equal(down.quality, 'strong');
+  assert.equal(down.direction, 'bearish');
+});
+
+test('rompimento fraco: corpo pequeno, fecho colado/dentro, rejeição, doji, padrão contra', () => {
+  const smallBody = classifyBreakoutCandle({
+    candle: { o: 100.8, h: 102.5, l: 99, c: 101.1 }, previousClose: 100,
+    atr: 4, resistance: 101 });
+  assert.equal(smallBody.quality, 'weak'); // corpo ~9% + pavio de rejeição
+  const failed = classifyBreakoutCandle({
+    candle: { o: 99, h: 103, l: 98.8, c: 100.5 }, previousClose: 99,
+    atr: 4, resistance: 101 });
+  assert.equal(failed.quality, 'weak'); // fecho de volta dentro do nível
+  assert.match(failed.reasons.join(';'), /dentro do nível/);
+  const glued = classifyBreakoutCandle({
+    candle: { o: 98, h: 101.3, l: 97.8, c: 101.1 }, previousClose: 98,
+    atr: 4, resistance: 101 });
+  assert.equal(glued.quality, 'weak'); // só 0,025× ATR além do nível
+  const doji = classifyBreakoutCandle({
+    candle: { o: 101.5, h: 103, l: 99.5, c: 101.6 }, previousClose: 100,
+    atr: 4, resistance: 101, pattern: 'doji' });
+  assert.equal(doji.quality, 'weak');
+  const against = classifyBreakoutCandle({
+    candle: { o: 99, h: 103.2, l: 98.8, c: 103 }, previousClose: 99,
+    atr: 4, resistance: 101, pattern: 'bearish pin bar' });
+  assert.equal(against.quality, 'weak'); // padrão contra estraga o forte
+});
+
+test('rompimento moderado e sem tentativa são neutros (não fecham o filtro)', () => {
+  const moderate = classifyBreakoutCandle({
+    candle: { o: 99.5, h: 102.8, l: 99, c: 101.6 }, previousClose: 99.5,
+    atr: 4, resistance: 101 });
+  assert.equal(moderate.quality, 'moderate'); // corpo ~55% mas pavio 32% não confirma forte nem rejeita
+  const none = classifyBreakoutCandle({
+    candle: { o: 99, h: 100, l: 98, c: 99.5 }, previousClose: 99,
+    atr: 4, resistance: 101, support: 97 });
+  assert.equal(none.quality, 'none');
+  assert.equal(none.direction, null);
+});
+
+test('analyze expõe rompimento/padrão no sinal e no checklist', () => {
+  const closes = Array.from({ length: 180 },
+    (_, i) => 100 + i * 0.25 + Math.sin(i / 5) * 1.5);
+  const s = analyze('BTCUSD', '30m', series(closes));
+  assert.ok(['strong', 'weak', 'moderate', 'none'].includes(s.breakout.quality));
+  assert.equal(s.indicators.breakoutQuality, s.breakout.quality);
+  assert.match(s.reasons[0], /rompimento (forte|fraco|moderado|sem rompimento)/);
+  assert.match(s.reasons[0], /padrão/);
+});
+
+import { detectCandlePattern, detectRetest, detectSupplyDemand,
+         detectLevelRejection } from './indicators.js';
+const C = (o, h, l, c) => ({ t: 0, o, h, l, c, v: 100 });
+const downBase = [110, 108, 106, 104, 102, 100].map((c) => C(c + 1, c + 1.5, c - 0.5, c));
+const upBase = [90, 92, 94, 96, 98, 100].map((c) => C(c - 1, c + 0.5, c - 1.5, c));
+const ctxBull = { atr: 2, support: 94, resistance: 120 };
+const ctxBear = { atr: 2, support: 80, resistance: 106 };
+
+test('padrões multi-vela com contexto: estrela, soldados/corvos, três métodos, bebé abandonado', () => {
+  const morning = detectCandlePattern([...downBase,
+    C(100, 100.5, 94, 94.5), C(94, 95, 93.5, 94.2), C(94.5, 99, 94, 98.5)], ctxBull);
+  assert.equal(morning.pattern, 'bullish morning star');
+  assert.equal(morning.strength, 'strong');
+  const evening = detectCandlePattern([...upBase,
+    C(100, 106, 99.5, 105.5), C(106, 107, 105, 106.2), C(105.5, 106, 101, 101.5)], ctxBear);
+  assert.equal(evening.pattern, 'bearish evening star');
+  assert.equal(evening.strength, 'strong');
+  const soldiers = detectCandlePattern([...upBase,
+    C(100, 103.2, 99.8, 103), C(101, 104.2, 100.8, 104), C(102, 105.2, 101.8, 105)],
+    { atr: 2, support: 90, resistance: 120 });
+  assert.equal(soldiers.pattern, 'bullish three white soldiers');
+  const crows = detectCandlePattern([...downBase,
+    C(100, 100.2, 96.8, 97), C(99, 99.2, 95.8, 96), C(98, 98.2, 94.8, 95)],
+    { atr: 2, support: 80, resistance: 110 });
+  assert.equal(crows.pattern, 'bearish three black crows');
+  const rising = detectCandlePattern([...upBase,
+    C(100, 106, 99.8, 105.5), C(104, 104.5, 102.5, 103), C(103.5, 104, 102, 102.5),
+    C(103, 103.5, 101.5, 102), C(102.5, 107, 102, 106.5)],
+    { atr: 2, support: 90, resistance: 120 });
+  assert.equal(rising.pattern, 'bullish rising three methods');
+  const falling = detectCandlePattern([...downBase,
+    C(100, 100.2, 94, 94.5), C(96, 97.5, 95.5, 97), C(96.5, 98, 96, 97.5),
+    C(97, 98.5, 96.5, 98), C(97.5, 98, 93, 93.5)],
+    { atr: 2, support: 80, resistance: 110 });
+  assert.equal(falling.pattern, 'bearish falling three methods');
+  const baby = detectCandlePattern([...downBase,
+    C(100, 100.5, 94, 94.5), C(92, 92.6, 91.4, 92.1), C(94, 99, 93.8, 98.5)], ctxBull);
+  assert.equal(baby.pattern, 'bullish abandoned baby');
+  // Sem gap real não se inventa bebé abandonado.
+  const noGap = detectCandlePattern([...downBase,
+    C(100, 100.5, 94, 94.5), C(94.6, 95.2, 94, 94.55), C(94.5, 99, 94, 98.5)], ctxBull);
+  assert.notEqual(noGap.pattern, 'bullish abandoned baby');
+});
+
+test('top gatilhos com contexto/confirmação: engolfo, martelo, invertido, cadente, enforcado, dark cloud/piercing, marubozu', () => {
+  const engulf = detectCandlePattern([...downBase,
+    C(100, 100.5, 97, 97.5), C(97, 102, 96.8, 101.5)], ctxBull);
+  assert.equal(engulf.pattern, 'bullish engulfing');
+  assert.equal(engulf.strength, 'strong');
+  // Martelo na última vela: não confirmado, nunca forte isolado.
+  const hammerAlone = detectCandlePattern([...downBase, C(100, 100.4, 94, 100.2)], ctxBull);
+  assert.equal(hammerAlone.pattern, 'bullish hammer');
+  assert.equal(hammerAlone.strength, 'moderate');
+  // Martelo confirmado pela vela seguinte compradora: forte.
+  const hammerConfirmed = detectCandlePattern(
+    [...downBase.slice(0, 5), C(101, 101.3, 100.7, 100.9),
+     C(100, 100.9, 94, 100.8), C(100.9, 103, 100.7, 102.8)], ctxBull);
+  assert.equal(hammerConfirmed.pattern, 'bullish hammer');
+  assert.equal(hammerConfirmed.strength, 'strong');
+  const inverted = detectCandlePattern([...downBase, C(100, 106, 99.8, 100.8)], ctxBull);
+  assert.equal(inverted.pattern, 'bullish inverted hammer');
+  assert.equal(inverted.strength, 'strong');
+  const shooting = detectCandlePattern([...upBase, C(105, 111, 104.8, 104.2)], ctxBear);
+  assert.equal(shooting.pattern, 'bearish shooting star');
+  assert.equal(shooting.strength, 'strong');
+  const hangingAlone = detectCandlePattern([...upBase, C(105, 105.4, 99, 104.8)], ctxBear);
+  assert.equal(hangingAlone.pattern, 'bearish hanging man');
+  assert.equal(hangingAlone.strength, 'moderate');
+  const darkCloud = detectCandlePattern([...upBase,
+    C(100, 105.5, 99.8, 105), C(106, 106.5, 101.5, 102)], ctxBear);
+  assert.equal(darkCloud.pattern, 'bearish dark cloud cover');
+  const piercing = detectCandlePattern([...downBase,
+    C(100, 100.2, 94.5, 95), C(94, 98.5, 93.5, 98)], ctxBull);
+  assert.equal(piercing.pattern, 'bullish piercing line');
+  // Marubozu só em rompimento estrutural.
+  const marubozu = detectCandlePattern([...upBase, C(100, 105.1, 99.9, 105)],
+    { atr: 2, support: 90, resistance: 120, structuralBreakout: 'bullish' });
+  assert.equal(marubozu.pattern, 'bullish marubozu');
+  assert.equal(marubozu.strength, 'strong');
+  const noBreak = detectCandlePattern([...upBase, C(100, 105.1, 99.9, 105)],
+    { atr: 2, support: 90, resistance: 120 });
+  assert.notEqual(noBreak.pattern, 'bullish marubozu');
+  const marubozuBear = detectCandlePattern([...downBase, C(100, 100.1, 94.9, 95)],
+    { atr: 2, support: 80, resistance: 110, structuralBreakout: 'bearish' });
+  assert.equal(marubozuBear.pattern, 'bearish marubozu');
+});
+
+test('pullback + reteste confirmado, simétrico; sem reteste devolve null', () => {
+  const flat = Array.from({ length: 20 }, () => C(99, 100, 98, 99));
+  const bullRetest = detectRetest([...flat,
+    C(99.5, 103, 99, 102.5), C(102, 102.5, 100.2, 101), C(101, 103.5, 100.8, 103)], 2);
+  assert.equal(bullRetest.direction, 'bullish');
+  assert.equal(bullRetest.level, 100);
+  const bearRetest = detectRetest([...flat,
+    C(98.5, 99, 95, 95.5), C(96, 97.8, 95.5, 97), C(97, 97.2, 94.5, 95)], 2);
+  assert.equal(bearRetest.direction, 'bearish');
+  assert.equal(bearRetest.level, 98);
+  assert.equal(detectRetest(flat, 2), null);
+});
+
+test('zonas demanda/oferta com base+impulso e rejeição S/R com confirmação', () => {
+  const flat = Array.from({ length: 25 }, () => C(100, 100.5, 99.5, 100));
+  const demand = detectSupplyDemand([...flat,
+    C(100, 100.6, 99.6, 100.2), C(100.2, 100.7, 99.7, 100.1), C(100.1, 100.6, 99.6, 100.3),
+    C(100.5, 104, 100.4, 103.8), C(103.8, 104.5, 103.5, 104.2), C(104.2, 104.6, 103.9, 104.4),
+    C(104.4, 104.8, 104.1, 104.6)], 1);
+  assert.ok(demand.demand, JSON.stringify(demand));
+  assert.ok(demand.demand.low >= 99.5 && demand.demand.high <= 100.7);
+  const supply = detectSupplyDemand([...flat,
+    C(100, 100.4, 99.4, 99.8), C(99.8, 100.3, 99.3, 99.9), C(99.9, 100.4, 99.4, 99.7),
+    C(99.5, 99.6, 96, 96.2), C(96.2, 96.5, 95.5, 95.8), C(95.8, 96.1, 95.4, 95.6),
+    C(95.6, 95.9, 95.2, 95.4)], 1);
+  assert.ok(supply.supply, JSON.stringify(supply));
+  assert.equal(detectLevelRejection(C(100, 102, 97, 101.5), 98, 110, 2).direction, 'bullish');
+  assert.equal(detectLevelRejection(C(100, 103, 98, 98.5), 90, 102, 2).direction, 'bearish');
+  // Sem fecho de confirmação não conta.
+  assert.equal(detectLevelRejection(C(101, 101.5, 97, 99), 98, 110, 2), null);
+});
+
+test('analyze expõe padrão/força, reteste, zonas, liquidez e base do SL', () => {
+  const closes = Array.from({ length: 180 },
+    (_, i) => 100 + i * 0.25 + Math.sin(i / 5) * 1.5);
+  const s = analyze('BTCUSD', '30m', series(closes));
+  assert.ok('patternStrength' in s.indicators);
+  assert.ok('retestDirection' in s.indicators && 'demandZone' in s.indicators);
+  assert.ok('liquidityAbove' in s.indicators && 'liquidityBelow' in s.indicators);
+  assert.ok(['estrutura', 'ATR', 'ATR (já além da estrutura)'].includes(s.indicators.stopLossBasis));
+  // TP continua 1:1/1:2/1:3 do risco real, seja ATR ou estrutura.
+  const risk = Math.abs(s.entry - s.stopLoss);
+  assert.ok(Math.abs(Math.abs(s.takeProfit2 - s.entry) - 2 * risk) < 0.2);
+  assert.match(s.reasons[0], /padrão/);
+});
+
+test('SL além da estrutura só dentro de 1,6–2,4× ATR; TP do risco real', () => {
+  const cs = []; let t = Date.UTC(2026, 11, 15);
+  const push = (o, c, sp = 0.5) => cs.push(
+    { t: t += 1800000, o, h: Math.max(o, c) + sp, l: Math.min(o, c) - sp, c, v: 100 });
+  for (let i = 0; i < 120; i++) {
+    push(100 + Math.sin(i / 6) * 0.3, 100 + Math.sin((i + 1) / 6) * 0.3);
+  }
+  push(100, 103.5, 0.2); // impulso de rompimento
+  const s = analyze('XAUUSD', '30m', cs);
+  assert.equal(s.direction, 'BUY');
+  assert.equal(s.indicators.stopLossBasis, 'estrutura');
+  assert.ok(s.indicators.riskAtr > 1.6 && s.indicators.riskAtr <= 2.4);
+  assert.ok(s.stopLoss < s.indicators.structuralLevel);
+  const risk = Math.abs(s.entry - s.stopLoss);
+  assert.ok(Math.abs(Math.abs(s.takeProfit3 - s.entry) - 3 * risk) < 0.05);
 });

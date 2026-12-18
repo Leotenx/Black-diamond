@@ -188,6 +188,35 @@ volume, níveis e estrutura.
   HH/HL/LH/LL, BOS, CHoCH, liquidity sweep, FVG, order block.
   Não comprar colado à resistência nem vender colado ao suporte
   (< 0,35× ATR retém o sinal VIP).
+  **Rompimento respeitado (18/12/2026, regra da foto do Leomonde):**
+  tentativa de rompimento na vela fechada classificada fraca (corpo
+  <35% do range, fecho colado ao nível <0,08× ATR ou de volta dentro,
+  pavio de rejeição >35%, doji no nível ou padrão contra) retém o VIP
+  — não entrar; rompimento forte (corpo ≥55% do range, fecho ≥0,10×
+  ATR além do nível, pavio de rejeição ≤25%) confirma e conta como
+  estrutura a favor; moderado/sem rompimento é neutro e não veta.
+  Padrão forte contra a direção e doji de exaustão (preço esticado
+  ≥1,5× ATR) também retêm. Padrões sempre com contexto/localização/
+  confirmação, nunca isolados: estrela da manhã/noite, três soldados
+  brancos/três corvos pretos, três métodos de alta/baixa, bebé
+  abandonado (só com gap real), engolfo, martelo (só forte confirmado
+  pela vela seguinte), martelo invertido, estrela cadente, enforcado,
+  dark cloud cover/piercing line e marubozu só em rompimento
+  estrutural. Gatilho de entrada por confirmação de rompimento ou
+  pullback + reteste do nível rompido quando existirem (sem os tornar
+  obrigatórios); rompimento válido exige HH/HL ou LH/LL/BOS alinhado;
+  zonas de demanda/oferta (base + impulso), rejeição de suporte/
+  resistência com vela de confirmação, liquidez acima do último topo/
+  abaixo do último fundo, força + volume fiável e pullback a confirmar
+  pontuam simétricos compra/venda. Regra 3 green flags (suporte/
+  resistência com espaço, tendência do timeframe maior, vela forte/
+  rejeição a favor) como checklist/confluência — exige pelo menos 3
+  confirmações no total já existente, sem fechar demais. SL além da
+  estrutura (reteste/rompimento/zona/suporte-resistência + buffer
+  0,1× ATR) só se ficar entre 1,6× e 2,4× ATR; TP 1:1/1:2/1:3 do
+  risco real; gestão scale out/trailing sugerida nas mensagens.
+  A mensagem mostra rompimento, padrão (forte/moderado), green flags,
+  gatilho/reteste e zona. Sem promessa de acerto.
 - **Fora por redundância:** Ichimoku (sobrepõe EMA/estrutura, com
   atraso) e RSI estocástico (sobrepõe RSI + Stochastic).
 - **Gestão da operação:** parcial sugerida no TP1 + stop no breakeven;

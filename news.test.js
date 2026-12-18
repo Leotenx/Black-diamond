@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   parseRss, classifyNews, parseCalendar, upcomingHighImpactUsd,
   newsBlackout, createNewsService, stripHtml,
@@ -81,4 +82,12 @@ test('serviço: fallback por fonte, cache e indisponível sem inventar', async (
   const noBlackout = await down.getBlackout(at);
   assert.equal(noBlackout.blocked, false);
   assert.equal(noBlackout.unavailable, true);
+});
+
+test('server: newsService instanciado antes do VIP e de /api/news', () => {
+  const server = fs.readFileSync(new URL('./server.js', import.meta.url), 'utf8');
+  const created = server.indexOf('const newsService=createNewsService()');
+  assert.ok(created >= 0, 'newsService tem de ser criado');
+  assert.ok(created < server.indexOf('newsService.getBlackout'), 'antes do blackout VIP');
+  assert.ok(created < server.indexOf('newsService.getNews()'), 'antes de /api/news');
 });

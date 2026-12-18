@@ -17,7 +17,11 @@
 //    ativo+timeframe+direção. Gerados pelo motor do site a partir de
 //    dados reais, com entrada cedo e não tarde (confiança >= 62,
 //    |score| >= 18, checklist >= 3/6 a favor e <= 2 contra, confluência
-//    3/4 ou estrutura a favor, estrutura não contra), com travas de
+//    3/4 ou estrutura a favor, estrutura não contra, rompimento da vela
+//    fechada não fraco e sem padrão forte contra; padrões sempre com
+//    contexto/localização/confirmação, gatilho por confirmação de
+//    rompimento ou pullback+reteste quando existirem, 3 green flags
+//    como checklist/confluência), com travas de
 //    segurança a vetar (ver assessVipMoment): RSI BUY 35–68 /
 //    SELL 32–65, preço esticado >2,0× ATR da EMA21 retém (entrada
 //    tardia), resistência/suporte colado, timeframe maior contra forte
@@ -185,6 +189,15 @@ export function vipSlotFor(date, timeZone = 'Europe/Lisbon') {
 //   - confluência pelo menos 3/4 (preço vs EMA50, MACD, RSI momentum,
 //     estrutura) OU estrutura a favor;
 //   - estrutura não contra (checklist/BOS/CHoCH/estrutura estruturada);
+//   - rompimento respeitado (regra da foto do Leomonde): tentativa de
+//     rompimento na direção classificada FRACA pelo motor (corpo <35%
+//     do range, fecho colado/de volta dentro do nível, pavio de
+//     rejeição >35%, doji no nível ou padrão contra) retém — não
+//     entrar; rompimento FORTE (corpo >=55%, fecho >=0,10× ATR além
+//     do nível, pavio <=25%) confirma e conta como estrutura a favor;
+//     moderado ou sem rompimento é neutro e não veta (não fechar demais);
+//   - padrão engulfing/pin bar contra a direção retém; doji com preço
+//     já esticado >=1,5× ATR na direção é exaustão e também retém;
 //   - RSI de entrada cedo: BUY 35–68, SELL 32–65 (acima/abaixo disso
 //     já é perseguir o movimento);
 //   - preço não esticado: distância à EMA21 > 2,0× ATR na direção
@@ -201,6 +214,38 @@ export const VIP_RSI_BUY_MIN = 35, VIP_RSI_BUY_MAX = 68;
 export const VIP_RSI_SELL_MIN = 32, VIP_RSI_SELL_MAX = 65;
 export const VIP_MAX_EMA21_EXTENSION_ATR = 2.0;
 export const VIP_HTF_STRONG_SCORE = 40;
+
+// Regra "3 green flags" (foto do Leomonde) como checklist/confluência,
+// sem virar trava 3/3 que fecharia demais: (1) suporte/resistência com
+// espaço (ou nível já rompido/retestado/zona a favor), (2) tendência do
+// timeframe maior a favor, (3) vela forte/rejeição a favor (padrão forte,
+// rompimento forte, rejeição S/R, reteste ou força+volume fiável).
+// A exigência continua a ser pelo menos 3 confirmações no total já
+// existente (confluência 3/4 ou estrutura a favor ou 3 green flags).
+export function greenFlagsFor(signal) {
+  const buy = signal?.direction === 'BUY';
+  const ind = signal?.indicators || {};
+  const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
+  const favorWord = buy ? 'bullish' : 'bearish';
+  const room = buy ? num(ind.roomToResistanceAtr) : num(ind.roomToSupportAtr);
+  const strongBreakoutFavor = ind.breakoutQuality === 'strong' &&
+    ind.breakoutDirection === favorWord;
+  const levelSpace = (room !== null && room >= 0.8) || strongBreakoutFavor ||
+    ind.retestDirection === favorWord || ind.zoneFavor === favorWord;
+  const htf = signal?.higherTimeframe;
+  const htfTrend = Boolean(htf && !htf.unavailable && htf.trend === favorWord);
+  const strongCandle = (ind.patternDirection === favorWord &&
+                        ind.patternStrength === 'strong') ||
+    strongBreakoutFavor || ind.rejectionDirection === favorWord ||
+    ind.retestDirection === favorWord || ind.volumeConfirmation === favorWord;
+  const flags = [
+    { key: 'level', label: 'suporte/resistência com espaço', ok: levelSpace },
+    { key: 'htf', label: 'tendência do timeframe maior', ok: htfTrend },
+    { key: 'candle', label: 'vela forte/rejeição a favor', ok: strongCandle },
+  ];
+  return { count: flags.filter((f) => f.ok).length, total: 3, flags };
+}
+
 export function assessVipMoment(signal) {
   const reasons = [];
   const buy = signal?.direction === 'BUY';
@@ -302,7 +347,17 @@ export function assessVipMoment(signal) {
   // Confluência 3/4: preço vs EMA50, MACD, RSI momentum, estrutura.
   const e50 = num(ind.ema50);
   const macdHist = num(ind.macdHist);
-  const structureFavor =
+  const breakoutQuality = ind.breakoutQuality || signal.breakout?.quality || null;
+  const breakoutDirection = ind.breakoutDirection || signal.breakout?.direction || null;
+  const strongBreakoutFavor =
+    (buy && breakoutQuality === 'strong' && breakoutDirection === 'bullish') ||
+    (sell && breakoutQuality === 'strong' && breakoutDirection === 'bearish');
+  const favorWord = buy ? 'bullish' : 'bearish';
+  const retestFavor = ind.retestDirection === favorWord;
+  const rejectionFavor = ind.rejectionDirection === favorWord;
+  const zoneFavor = ind.zoneFavor === favorWord;
+  const structureFavor = strongBreakoutFavor || retestFavor || rejectionFavor ||
+    zoneFavor || ind.breakoutValid === true ||
     (buy && (structureWord === 'bullish' || ind.bos === 'bullish' ||
              ind.choch === 'bullish' || /^Bullish\b/.test(String(ind.structure || '')) ||
              /Estrutura bullish/.test(text))) ||
@@ -319,8 +374,41 @@ export function assessVipMoment(signal) {
     rsi !== null ? (buy ? rsi > 50 : rsi < 50) : false,
     structureFavor,
   ].filter(Boolean).length;
-  if (confluence < VIP_MIN_CONFLUENCE && !structureFavor) {
-    reasons.push(`confluência ${confluence}/4 sem estrutura a favor — VIP entrada cedo exige >= ${VIP_MIN_CONFLUENCE}/4 ou estrutura a favor`);
+  const greenFlags = greenFlagsFor(signal);
+  if (confluence < VIP_MIN_CONFLUENCE && !structureFavor && greenFlags.count < 3) {
+    reasons.push(`confluência ${confluence}/4 e green flags ${greenFlags.count}/3 sem estrutura a favor — VIP entrada cedo exige pelo menos 3 confirmações no total (>= ${VIP_MIN_CONFLUENCE}/4, estrutura a favor ou 3 green flags)`);
+  }
+
+  // Rompimento fraco na direção = NÃO entrar (esperar confirmação).
+  const weakBreakoutAgainstEntry =
+    (buy && breakoutQuality === 'weak' && breakoutDirection === 'bullish') ||
+    (sell && breakoutQuality === 'weak' && breakoutDirection === 'bearish');
+  if (weakBreakoutAgainstEntry) {
+    const why = (ind.breakoutReasons || signal.breakout?.reasons || []).join('; ');
+    reasons.push(`rompimento fraco ${buy ? 'para cima' : 'para baixo'} — não entrar${why ? `: ${why}` : ''}`);
+  }
+  // Padrão FORTE contra a direção veta (com contexto/confirmação do
+  // motor); padrão moderado/sem contexto não veta isolado. Sinais
+  // antigos sem patternStrength tratam engulfing/pin bar como fortes.
+  const pattern = ind.pattern || null;
+  const patternStrong = ind.patternStrength === 'strong' ||
+    (ind.patternStrength === undefined && pattern !== null && pattern !== 'doji');
+  if (patternStrong &&
+      ((buy && pattern?.startsWith('bearish')) || (sell && pattern?.startsWith('bullish')))) {
+    reasons.push(`padrão forte contra a direção (${pattern}) — retido`);
+  }
+  // Reteste confirmado ou rejeição S/R contra a direção: estrutura
+  // fresca contra a entrada — retém (simétrico compra/venda).
+  if (ind.retestDirection && ind.retestDirection !== favorWord) {
+    reasons.push(`pullback + reteste confirmado contra a direção (${ind.retestDirection}) — retido`);
+  }
+  if (ind.rejectionDirection && ind.rejectionDirection !== favorWord) {
+    reasons.push(`rejeição de ${buy ? 'resistência' : 'suporte'} com confirmação contra a direção — retido`);
+  }
+  // Doji de exaustão: indecisão com o preço já esticado na direção.
+  if (pattern === 'doji' && extension !== null &&
+      (buy ? extension : -extension) >= 1.5) {
+    reasons.push('doji de exaustão com preço esticado na direção — retido');
   }
 
   if (signal.dataQuality && signal.dataQuality.ok === false) {
@@ -458,6 +546,31 @@ export function formatVipSignal(signal, slot) {
     Math.abs(htfScore) < VIP_HTF_STRONG_SCORE &&
     ((signal.direction === 'BUY' && htf.trend === 'bearish') ||
      (signal.direction === 'SELL' && htf.trend === 'bullish'));
+  const breakoutLine = ind.breakoutQuality
+    ? `🕯️ Rompimento: <b>${esc(ind.breakoutQuality === 'strong' ? 'forte'
+        : ind.breakoutQuality === 'weak' ? 'fraco'
+        : ind.breakoutQuality === 'moderate' ? 'moderado' : 'sem rompimento')}</b>` +
+      (ind.breakoutValid ? ' válido (HH/HL ou LH/LL)' : '') +
+      (ind.breakoutBodyRatio !== null && ind.breakoutBodyRatio !== undefined
+        ? ` (corpo ${Math.round(Number(ind.breakoutBodyRatio) * 100)}% da vela)` : '') +
+      ` · padrão: ${esc(ind.pattern || 'sem padrão')}` +
+      (ind.pattern && ind.patternStrength
+        ? ` (${ind.patternStrength === 'strong' ? 'forte' : 'moderado'})` : '')
+    : '';
+  const gf = greenFlagsFor(signal);
+  const greenFlagsLine = `🟢 Green flags: <b>${gf.count}/3</b> — ` +
+    gf.flags.map((f) => `${f.ok ? '✅' : '⬜'} ${esc(f.label)}`).join(' · ');
+  const triggerLine = ind.entryTrigger
+    ? `🎯 Gatilho de entrada: <b>${esc(ind.entryTrigger)}</b>` +
+      (ind.retestDirection ? ` · reteste ${ind.retestDirection === 'bullish' ? 'de alta' : 'de baixa'} confirmado` : '')
+    : (ind.retestDirection
+        ? `🎯 Reteste ${ind.retestDirection === 'bullish' ? 'de alta' : 'de baixa'} confirmado`
+        : '');
+  const zoneLine = ind.zoneFavor
+    ? `🧱 Zona de ${ind.zoneFavor === 'bullish' ? 'demanda' : 'oferta'} com confirmação` +
+      (ind.liquidityAbove || ind.liquidityBelow
+        ? ` · liquidez acima ${esc(ind.liquidityAbove ?? '—')} / abaixo ${esc(ind.liquidityBelow ?? '—')}` : '')
+    : '';
   const htfLine = htf && !htf.unavailable && htf.trend
     ? `🧭 Timeframe maior (${esc(htf.timeframe)}): tendência ` +
       `${htf.trend === 'bullish' ? 'de alta' : htf.trend === 'bearish' ? 'de baixa' : 'neutra (não contra)'}` +
@@ -472,13 +585,19 @@ export function formatVipSignal(signal, slot) {
     `${dir} · Confidence score técnico: <b>${esc(signal.confidenceScore)}/100</b>`,
     '💎 VIP entrada cedo: até 10 a decorrer quando o mercado der — sem garantia de quantidade, TP3 nem de lucro.',
     htfLine,
+    breakoutLine,
+    greenFlagsLine,
+    triggerLine,
+    zoneLine,
     levelsLine,
     '',
     `🎯 Entry: <b>${esc(signal.entry)}</b>`,
-    `🛑 Stop Loss: <b>${esc(signal.stopLoss)}</b>`,
+    `🛑 Stop Loss: <b>${esc(signal.stopLoss)}</b>` +
+      (ind.stopLossBasis ? ` (${esc(ind.stopLossBasis === 'estrutura'
+        ? 'além da estrutura' : ind.stopLossBasis)})` : ''),
     `✅ TP1: <b>${esc(signal.takeProfit1)}</b> · TP2: <b>${esc(signal.takeProfit2)}</b> · TP3: <b>${esc(signal.takeProfit3)}</b>`,
     `⚖️ Risco/Recompensa: ${esc(signal.riskReward)}`,
-    '🛡️ Gestão 5.0 sugerida: parcial no TP1 + stop no breakeven; parcial no TP2 + stop protegido no TP1; resto até TP3.',
+    '🛡️ Gestão 5.0 (scale out/trailing sugerido, o robô não executa ordens): parcial de 1/3 no TP1 + stop no breakeven; parcial de 1/3 no TP2 + trailing stop protegido no TP1; resto até ao TP3.',
     statsLine,
     reasons ? `\n<b>Razões técnicas</b>\n${reasons}` : '',
     signal.source ? `\nFonte: ${esc(signal.source)}` : '',
@@ -514,10 +633,10 @@ export function formatTpAlert(trade, level, price, source = null) {
     `🎯 TP${level}: <b>${fmtPrice(trade.asset, target)}</b>` +
       (Number.isFinite(Number(price)) ? ` · Preço atual: <b>${fmtPrice(trade.asset, price)}</b>` : ''),
     level === 1
-      ? `Gestão 5.0: parcial de 1/3 sugerida e stop movido para breakeven (${fmtPrice(trade.asset, trade.entry)}). Continua para o TP2.`
+      ? `Gestão 5.0 (scale out): parcial de 1/3 sugerida e stop movido para breakeven (${fmtPrice(trade.asset, trade.entry)}). Continua para o TP2.`
       : level === 2
-        ? `Gestão 5.0: parcial de 1/3 sugerida e stop protegido no TP1 (${fmtPrice(trade.asset, trade.tp1)}). Continua para o TP3.`
-        : 'Último alvo atingido. Gestão 5.0: fechar o resto.',
+        ? `Gestão 5.0 (scale out/trailing): parcial de 1/3 sugerida e trailing stop protegido no TP1 (${fmtPrice(trade.asset, trade.tp1)}). Continua para o TP3.`
+        : 'Último alvo atingido. Gestão 5.0 (scale out): fechar o resto.',
     sourceWarningFor(source || trade.source) ? `⚠️ ${PAXG_SOURCE_WARNING}` : '',
     'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
   ].filter(Boolean).join('\n');

@@ -16,7 +16,7 @@ import {
   VIP_RSI_SELL_MIN, VIP_RSI_SELL_MAX, VIP_MAX_EMA21_EXTENSION_ATR,
   VIP_MAX_ACTIVE_TRADES, VIP_MAX_ACTIVE_PER_ASSET,
   VIP_MAX_ACTIVE_SAME_DIRECTION,
-  VIP_HTF_STRONG_SCORE, VIP_MIN_SCORE,
+  VIP_HTF_STRONG_SCORE, VIP_MIN_SCORE, greenFlagsFor,
 } from './telegram-vip.js';
 
 const CHANNEL_ID = '-1001234567890';
@@ -1254,4 +1254,100 @@ test('VIP entrada cedo: conf93 esticado retém, conf86 alinhado passa, exposiç�
   const heldAsset = assessGlobalExposure(base, fiveGold);
   assert.equal(heldAsset.ok, false);
   assert.match(heldAsset.reasons.join(';'), /5 operações abertas em XAUUSD \(máximo 5 por ativo\)/);
+});
+
+test('VIP respeita rompimento: fraco na direção retém, forte/moderado/sem passa', () => {
+  const base = fakeSignal('SIG-BREAKOUT');
+  const weak = { ...base, indicators: { ...base.indicators,
+    breakoutQuality: 'weak', breakoutDirection: 'bullish',
+    breakoutReasons: ['corpo pequeno (20% do range)'] } };
+  assert.equal(assessVipMoment(weak).ok, false);
+  assert.match(assessVipMoment(weak).reasons.join(';'), /rompimento fraco.*não entrar/);
+  // Fraco no sentido contrário não trava esta entrada.
+  const weakOpposite = { ...base, indicators: { ...base.indicators,
+    breakoutQuality: 'weak', breakoutDirection: 'bearish' } };
+  assert.equal(assessVipMoment(weakOpposite).ok, true);
+  for (const q of ['strong', 'moderate', 'none']) {
+    const sig = { ...base, indicators: { ...base.indicators,
+      breakoutQuality: q, breakoutDirection: 'bullish', breakoutBodyRatio: 0.7 } };
+    assert.equal(assessVipMoment(sig).ok, true, q);
+  }
+  // SELL com rompimento fraco para baixo também retém.
+  const sellWeak = { ...base, direction: 'SELL', score: -60,
+    indicators: { ...base.indicators, rsi: 42, macdHist: -1.2,
+      ema21DistanceAtr: -0.85, structure: 'Bearish LH/LL',
+      breakoutQuality: 'weak', breakoutDirection: 'bearish' },
+    checklist: { trend: 'bearish', momentum: 'bearish', volatility: 'bearish',
+                 volume: 'neutral', levels: 'bearish', structure: 'bearish' },
+    reasons: ['RSI 42'] };
+  assert.equal(assessVipMoment(sellWeak).ok, false);
+});
+
+test('VIP: padrão engulfing/pin bar contra retém; doji de exaustão retém; a favor passa', () => {
+  const base = fakeSignal('SIG-PATTERN');
+  for (const pattern of ['bearish engulfing', 'bearish pin bar']) {
+    const sig = { ...base, indicators: { ...base.indicators, pattern } };
+    assert.equal(assessVipMoment(sig).ok, false, pattern);
+    assert.match(assessVipMoment(sig).reasons.join(';'), /padrão forte contra/);
+  }
+  const favor = { ...base, indicators: { ...base.indicators, pattern: 'bullish engulfing' } };
+  assert.equal(assessVipMoment(favor).ok, true);
+  const dojiCalm = { ...base, indicators: { ...base.indicators, pattern: 'doji' } };
+  assert.equal(assessVipMoment(dojiCalm).ok, true); // doji sem esticamento não veta
+  const dojiExhausted = { ...base, indicators: { ...base.indicators,
+    pattern: 'doji', ema21DistanceAtr: 1.8 } };
+  assert.equal(assessVipMoment(dojiExhausted).ok, false);
+  assert.match(assessVipMoment(dojiExhausted).reasons.join(';'), /doji de exaustão/);
+});
+
+test('mensagem VIP mostra rompimento e padrão', () => {
+  const sig = { ...fakeSignal('SIG-BRK-MSG'), indicators: {
+    ...fakeSignal().indicators, breakoutQuality: 'strong',
+    breakoutDirection: 'bullish', breakoutBodyRatio: 0.72,
+    pattern: 'bullish engulfing' } };
+  const msg = formatVipSignal(sig, { time: '10:00', signalNumber: 1 });
+  assert.match(msg, /Rompimento: <b>forte<\/b> \(corpo 72% da vela\) · padrão: bullish engulfing/);
+});
+
+test('VIP: padrão moderado contra não veta isolado; forte contra retém; reteste/rejeição contra retém', () => {
+  const base = fakeSignal('SIG-PATTERN2');
+  const moderate = { ...base, indicators: { ...base.indicators,
+    pattern: 'bearish hanging man', patternDirection: 'bearish',
+    patternStrength: 'moderate' } };
+  assert.equal(assessVipMoment(moderate).ok, true);
+  const strong = { ...base, indicators: { ...base.indicators,
+    pattern: 'bearish dark cloud cover', patternDirection: 'bearish',
+    patternStrength: 'strong' } };
+  assert.equal(assessVipMoment(strong).ok, false);
+  assert.match(assessVipMoment(strong).reasons.join(';'), /padrão forte contra/);
+  const retestAgainst = { ...base, indicators: { ...base.indicators,
+    retestDirection: 'bearish' } };
+  assert.equal(assessVipMoment(retestAgainst).ok, false);
+  assert.match(assessVipMoment(retestAgainst).reasons.join(';'), /reteste confirmado contra/);
+  const rejectionAgainst = { ...base, indicators: { ...base.indicators,
+    rejectionDirection: 'bearish' } };
+  assert.equal(assessVipMoment(rejectionAgainst).ok, false);
+  const retestFavor = { ...base, indicators: { ...base.indicators,
+    retestDirection: 'bullish', entryTrigger: 'pullback + reteste do nível rompido' } };
+  assert.equal(assessVipMoment(retestFavor).ok, true);
+});
+
+test('green flags 3/3 e mensagem mostra padrão/gatilho/SL estrutura/scale out', () => {
+  const sig = { ...fakeSignal('SIG-GF'), indicators: {
+    ...fakeSignal().indicators, breakoutQuality: 'strong', breakoutValid: true,
+    breakoutDirection: 'bullish', breakoutBodyRatio: 0.8,
+    pattern: 'bullish marubozu', patternDirection: 'bullish',
+    patternStrength: 'strong', roomToResistanceAtr: 1.4,
+    entryTrigger: 'confirmação de rompimento', stopLossBasis: 'estrutura',
+    zoneFavor: 'bullish', liquidityAbove: 2700, liquidityBelow: 2600 } };
+  const gf = greenFlagsFor(sig);
+  assert.equal(gf.count, 3);
+  assert.equal(assessVipMoment(sig).ok, true);
+  const msg = formatVipSignal(sig, { time: '10:00', signalNumber: 1 });
+  assert.match(msg, /Green flags: <b>3\/3<\/b>/);
+  assert.match(msg, /padrão: bullish marubozu \(forte\)/);
+  assert.match(msg, /Gatilho de entrada: <b>confirmação de rompimento<\/b>/);
+  assert.match(msg, /além da estrutura/);
+  assert.match(msg, /scale out\/trailing/);
+  assert.match(msg, /Zona de demanda/);
 });
