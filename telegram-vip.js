@@ -65,6 +65,8 @@
 // ativa ativo+timeframe+direção. À noite (23:00–07:00) e com o ouro
 // fechado só BTC, também só 30m/1h/4h. Sem 15m.
 import { renderTradeChartPng, renderClosedResultPng, closedResultSummary } from './trade-chart.js';
+import { costInR } from './trading-costs.js';
+import { createExecutionBridge } from './execution-bridge.js';
 import { PAXG_SOURCE_WARNING, sourceClassFor, sourceWarningFor } from './market-data.js';
 
 const VIP_DAY_TIMEFRAMES = {
@@ -521,22 +523,33 @@ export function assessRiskCooldown(signal, recentClosed = [], at = new Date(), d
 // Journal honesto a partir das operações fechadas guardadas. result_r é
 // ponderado por parciais em terços (TP1/TP2/TP3); sem amostra, sem números.
 export function tradeStats(trades = []) {
+  // Journal líquido: result_r bruto menos custo estimado guardado
+  // (cost_r) quando existe; operações antigas sem custo ficam brutas
+  // e são contadas em withoutCost para o relatório ser honesto.
   const closed = (trades || []).filter((t) => t &&
     (t.status === 'CLOSED' || t.outcome || Number(t.tp3_hit) || Number(t.sl_hit)));
   const outcomeOf = (t) => t.outcome || (Number(t.tp3_hit) ? 'TP3' : 'SL');
   const counts = { TP3: 0, SL: 0, BE: 0, TRAIL: 0 };
-  let resultSum = 0, resultN = 0;
+  let resultSum = 0, resultN = 0, netSum = 0, netN = 0, costSum = 0, withoutCost = 0;
   for (const t of closed) {
     const o = outcomeOf(t);
     if (counts[o] !== undefined) counts[o]++;
     if (Number.isFinite(Number(t.result_r)) && t.result_r !== null) {
       resultSum += Number(t.result_r); resultN++;
+      if (Number.isFinite(Number(t.net_result_r)) && t.net_result_r !== null) {
+        netSum += Number(t.net_result_r); netN++; costSum += Number(t.cost_r) || 0;
+      } else withoutCost++;
     }
   }
   return {
     closed: closed.length, ...counts,
     avgResultR: resultN ? +(resultSum / resultN).toFixed(2) : null,
     totalResultR: resultN ? +resultSum.toFixed(2) : null,
+    netAvgResultR: netN ? +(netSum / netN).toFixed(2) : null,
+    netTotalResultR: netN ? +netSum.toFixed(2) : null,
+    totalCostR: netN ? +costSum.toFixed(2) : null,
+    withCost: netN, withoutCost,
+    costNote: 'líquido = bruto − spread/slippage ESTIMADO por ativo/hora; operações antigas sem custo ficam só no bruto',
   };
 }
 
@@ -579,6 +592,9 @@ export function formatVipSignal(signal, slot) {
       (ind.chartPatternMeasuredTarget
         ? ` · objetivo medido ${esc(ind.chartPatternMeasuredTarget)} (só referência de espaço, TPs mantêm 1:1/1:2/1:3)` : '')
     : '';
+  const sessionLine = ind.sessionGoldNote
+    ? `🕐 Sessão: <b>${esc(ind.session)}</b> — ${esc(ind.sessionGoldNote)} (contexto de volatilidade, não dá direção)`
+    : '';
   const baseLine = ind.basePattern
     ? `🧱 Base: <b>${esc(ind.basePatternLabel || ind.basePattern)}</b> confirmada (rompimento do pivot no fecho)` +
       (ind.basePatternMeasuredTarget
@@ -618,6 +634,7 @@ export function formatVipSignal(signal, slot) {
     htfLine,
     breakoutLine,
     chartLine,
+    sessionLine,
     baseLine,
     divergenceLine,
     greenFlagsLine,
@@ -826,6 +843,7 @@ export function createTelegramVip(options = {}) {
   const getPrice = options.getPrice;
   const getCandles = options.getCandles;
   const getBlackout = options.getBlackout;
+  const executionBridge = options.executionBridge || createExecutionBridge({ env, fetchImpl, logger });
   const chartEnabled = options.chartEnabled ??
     !['0', 'off', 'false'].includes(String(env.TELEGRAM_VIP_CHART ?? '').trim().toLowerCase());
   const nowFn = options.now || (() => new Date());
@@ -886,7 +904,7 @@ export function createTelegramVip(options = {}) {
         for (const col of [
           'active_stop REAL', 'breakeven_hit INTEGER DEFAULT 0',
           'trailing_hit INTEGER DEFAULT 0', 'outcome TEXT',
-          'result_r REAL', 'closed_price REAL',
+          'result_r REAL', 'closed_price REAL', 'cost_r REAL', 'net_result_r REAL',
           'max_favorable_r REAL DEFAULT 0', 'max_adverse_r REAL DEFAULT 0',
           'source TEXT',
         ]) {
@@ -1236,6 +1254,10 @@ export function createTelegramVip(options = {}) {
         // Foto do gráfico real logo na abertura (best effort: se falhar, o
         // sinal já está publicado e a foto do fecho continua a sair).
         if (stored) {
+          executionBridge.send({ event: 'open', signalId: signal.id, asset: signal.asset,
+            timeframe: signal.timeframe, direction: signal.direction, entry: levels[0],
+            stopLoss: levels[1], takeProfit1: levels[2], takeProfit2: levels[3],
+            takeProfit3: levels[4], source: trade.source }).catch(() => {});
           try {
             chartPosted = await sendChartPhoto(trade, 'OPEN', signal.entry,
               { candles: signal.candles || null, source: signal.source || null,
@@ -1341,11 +1363,22 @@ export function createTelegramVip(options = {}) {
       resultR += 3 / 3; remaining = 0;
     }
     resultR = +(resultR + remaining * finalR).toFixed(2);
+    const riskDist = Math.abs(Number(trade.entry) - Number(trade.stop_loss));
+    const cost = costInR(trade.asset,
+      Date.parse(trade.created_at || '') || Date.now(), riskDist);
+    const costR = cost ? cost.costR : null;
+    const netResultR = costR === null ? null : +(resultR - costR).toFixed(4);
+    executionBridge.send({ event: 'close', signalId: trade.signal_id, asset: trade.asset,
+      timeframe: trade.timeframe, direction: trade.direction, outcome,
+      grossResultR: resultR, costR, netResultR,
+      closedPrice: Number.isFinite(Number(price)) && price !== null ? Number(price) : null })
+      .catch(() => {});
     await q(`UPDATE telegram_vip_trades SET status='CLOSED', outcome=?,
-               result_r=?, closed_price=COALESCE(?, closed_price),
+               result_r=?, cost_r=?, net_result_r=?,
+               closed_price=COALESCE(?, closed_price),
                closed_at=COALESCE(closed_at, ?), updated_at=?
               WHERE signal_id=?`,
-            [outcome, resultR,
+            [outcome, resultR, costR, netResultR,
              Number.isFinite(Number(price)) && price !== null ? Number(price) : null,
              nowIso, nowIso, trade.signal_id])
       .catch(async () => {
@@ -1354,7 +1387,7 @@ export function createTelegramVip(options = {}) {
       });
     trade.status = 'CLOSED';
     trade.outcome = outcome;
-    trade.result_r = resultR;
+    trade.result_r = resultR; trade.cost_r = costR; trade.net_result_r = netResultR;
     if (Number.isFinite(Number(price)) && price !== null) {
       trade.closed_price = Number(price);
     }
@@ -1615,6 +1648,7 @@ export function createTelegramVip(options = {}) {
     enabled, channelId, publishEnabled,
     createInviteForUser, getInviteForUser, revokeInviteForUser,
     publishDue, monitorTrades, start, stop, getStats,
+    executionStatus: () => executionBridge.status(),
     config: { enabled, channelId, publishEnabled, chartEnabled, timeZone },
   };
   return api;

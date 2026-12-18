@@ -106,8 +106,10 @@ export function createMarketData({ fetchImpl = fetch, now = Date.now,
   async function fromOkxGold(tf, opts) {
     const bar = OKX_BAR_FOR_TIMEFRAME[tf];
     if (!bar) throw new Error(`timeframe sem mapeamento OKX: ${tf}`);
+    const limit = Math.min(300, Math.max(60, Number(opts.limit) || 200));
+    const after = opts.before ? `&after=${Number(opts.before)}` : '';
     const url = 'https://www.okx.com/api/v5/market/candles' +
-      `?instId=XAU-USDT-SWAP&bar=${encodeURIComponent(bar)}&limit=200`;
+      `?instId=XAU-USDT-SWAP&bar=${encodeURIComponent(bar)}&limit=${limit}${after}`;
     return finish(parseOkxCandles(await fetchJson(url)), OKX_GOLD_SOURCE, tf, opts);
   }
 
@@ -126,7 +128,8 @@ export function createMarketData({ fetchImpl = fetch, now = Date.now,
     for (const base of bases) {
       try {
         const raw = await fetchJson(
-          `${base}?symbol=${sym}&interval=${interval}&limit=200`);
+          `${base}?symbol=${sym}&interval=${interval}&limit=${Math.min(1000, Math.max(60, Number(opts.limit) || 200))}` +
+          (opts.before ? `&endTime=${Number(opts.before)}` : ''));
         return finish(parseBinanceCandles(raw),
                       `Binance pública (${sym})`, tf, opts);
       } catch (e) { lastErr = e; }
@@ -146,7 +149,7 @@ export function createMarketData({ fetchImpl = fetch, now = Date.now,
   // (preço TP/SL, foto do fecho, timeframe maior): nunca mistura fontes.
   async function candles(asset, tf, opts = {}) {
     const wanted = asset === 'XAUUSD' ? sourceClassFor(opts.sourceClass) : null;
-    const key = `${asset}|${tf}|${wanted || 'auto'}`;
+    const key = `${asset}|${tf}|${wanted || 'auto'}|${opts.limit || ''}|${opts.before || ''}`;
     const hit = cache.get(key);
     if (hit && now() - hit.at < cacheMs) {
       if (opts.allowStale) return hit.data;
@@ -176,5 +179,21 @@ export function createMarketData({ fetchImpl = fetch, now = Date.now,
                     (lastErr ? ` (${lastErr.message})` : ''));
   }
 
-  return { candles };
+  // Histórico público gratuito paginado para backtest (allowStale: velas
+  // antigas reais, nunca para abrir sinal). Páginas para trás no tempo.
+  async function history(asset, tf, pages = 4) {
+    let all = [], before = null, source = null, sourceWarning = null;
+    for (let page = 0; page < pages; page++) {
+      const out = await candles(asset, tf, { allowStale: true,
+        limit: asset === 'XAUUSD' ? 300 : 1000, before });
+      source = out.source; sourceWarning = out.sourceWarning;
+      const fresh = out.candles.filter((c) => !all.some((x) => x.t === c.t));
+      if (!fresh.length) break;
+      all = [...fresh, ...all].sort((a, b) => a.t - b.t);
+      before = all[0].t - 1;
+      if (out.candles.length < 60) break;
+    }
+    return { candles: all, source, sourceWarning };
+  }
+  return { candles, history };
 }

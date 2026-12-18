@@ -98,7 +98,9 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 async function loadAdmin(){try{const d=await api('/api/admin/users');
  const pend=d.requests.filter(r=>r.status==='PENDING'),done=d.requests.filter(r=>r.status!=='PENDING');
  const st=d.vipStats;
- $('adminBox').innerHTML=(st?'<h3>📓 Journal VIP 5.0</h3><p class="muted">'+st.closed+' operações fechadas · TP3 '+st.TP3+' · SL '+st.SL+' · Breakeven '+st.BE+' · Stop protegido '+st.TRAIL+(st.avgResultR!==null?' · média '+st.avgResultR+'R · total '+st.totalResultR+'R':'')+' (registo real, passado não garante futuro)</p>':'')+
+ $('adminBox').innerHTML=(st?'<h3>📓 Journal VIP 5.0</h3><p class="muted">'+st.closed+' operações fechadas · TP3 '+st.TP3+' · SL '+st.SL+' · Breakeven '+st.BE+' · Stop protegido '+st.TRAIL+(st.avgResultR!==null?' · média bruta '+st.avgResultR+'R · total bruto '+st.totalResultR+'R':'')+(st.netTotalResultR!==null&&st.netTotalResultR!==undefined?' · líquido (custos estimados) '+st.netTotalResultR+'R em '+st.withCost+' operações':'')+' (registo real, passado não garante futuro)</p>':'')+
+ '<h3>🔌 Ponte de execução (webhook)</h3><p class="muted">'+esc(d.execution?d.execution.note:'desligada')+'</p>'+
+ '<h3>🧪 Backtest honesto (histórico público gratuito)</h3><p><button onclick="runBacktest(\'XAUUSD\',\'1h\')">Ouro 1h</button> <button class="ghost" onclick="runBacktest(\'BTCUSD\',\'1h\')">BTC 1h</button> <button class="ghost" onclick="runBacktest(\'XAUUSD\',\'30m\')">Ouro 30m</button> <button class="ghost" onclick="runBacktest(\'BTCUSD\',\'30m\')">BTC 30m</button></p><div id="backtestBox"><p class="muted">Walk-forward, mesmo filtro VIP, custos estimados incluídos. Passado não garante futuro.</p></div>'+
  '<h3>⏳ Pedidos VIP pendentes</h3>'+(pend.map(r=>`<p>${esc(r.name)} (${esc(r.email)}) <button onclick="setRole(${r.user_id},'VIP')">✅ Aceitar / Ativar VIP</button></p>`).join('')||'<p class="muted">Sem pedidos pendentes. Quando alguém pedir VIP, aparece aqui.</p>')+
  (done.length?'<h3>Pedidos tratados</h3>'+done.map(r=>`<p class="muted">${esc(r.name)} (${esc(r.email)}) — ${esc(r.status)}</p>`).join(''):'')+
  '<h3>Utilizadores</h3>'+d.users.map(u=>`<p>${esc(u.name)} · ${esc(u.email)} · <b>${esc(u.role)}</b> · ${esc(u.status)}`+
@@ -106,6 +108,12 @@ async function loadAdmin(){try{const d=await api('/api/admin/users');
  (u.role==='VIP'?` <button class="ghost" onclick="vipInvite(${u.id})">Gerar convite canal VIP</button>`:'')+
  (u.invite_link?`<br><span class="muted">Convite canal VIP: <a href="${esc(u.invite_link)}" target="_blank" rel="noopener">${esc(u.invite_link)}</a></span>`:'')+'</p>').join('');
  }catch(e){$('adminBox').textContent=e.message}}
+async function runBacktest(asset,tf){const box=$('backtestBox');box.innerHTML='<p class="muted">A correr backtest com histórico público… pode demorar.</p>';
+ try{const d=await api('/api/admin/backtest?asset='+asset+'&tf='+tf);const b=d.backtest;
+ box.innerHTML='<p><b>'+esc(b.asset)+' '+esc(b.timeframe)+'</b> · fonte '+esc(b.source||'pública')+' · '+(b.period?esc(b.period.from.slice(0,10))+' → '+esc(b.period.to.slice(0,10))+' ('+b.period.candles+' velas)':'')+'</p>'+
+ '<p class="muted">Tentativas '+b.attempts+' · retidas '+b.retained+' · operações '+b.trades+' · win rate '+(b.winRate===null?'—':b.winRate+'%')+' · bruto '+b.grossR+'R · custos estimados −'+b.costR+'R · <b>líquido '+b.netR+'R</b> · média '+(b.avgNetR===null?'—':b.avgNetR+'R')+' · drawdown máx '+b.maxDrawdownR+'R · profit factor '+(b.profitFactor===null?'—':b.profitFactor)+'</p>'+
+ '<p class="muted">'+b.honesty.map(esc).join('<br>')+'</p>';
+ }catch(e){box.textContent=e.message}}
 async function setRole(userId,role){try{const d=await api('/api/admin/set-role','POST',{userId,role});
  if(role==='VIP')$('adminMsg').innerHTML=d.vipInviteLink
   ?'✅ VIP ativado. Envia este convite único do canal VIP ao cliente: <a href="'+esc(d.vipInviteLink)+'" target="_blank" rel="noopener">'+esc(d.vipInviteLink)+'</a> (também fica no dashboard dele)'

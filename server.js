@@ -5,6 +5,7 @@ import {createNewsService} from './news.js';
 import {createMarketData,sourceClassFor} from './market-data.js';
 import {startTelegramCopier} from './telegram-copier.js';
 import {createTelegramVip} from './telegram-vip.js';
+import {runBacktest} from './backtest.js';
 const root=path.dirname(fileURLToPath(import.meta.url)); // flat: tudo na raiz
 const PORT=process.env.PORT||3000, ADMIN=(process.env.ADMIN_EMAIL||'Yakusaladeira6@hotmail.com').toLowerCase();
 
@@ -185,10 +186,17 @@ export const server=http.createServer(async(req,res)=>{
    await q('INSERT INTO vip_requests(user_id,created) VALUES(?,?)',[u.id,new Date().toISOString()]);
    return json(res,201,{ok:true,message:'Pedido registado. Envia 160 € para Revolut @leomonde e fala com @leotenx no Telegram. O VIP só ativa após confirmação manual.'})}
   if(p.startsWith('/api/admin/')){const u=await user(req);if(!u||u.role!=='ADMIN')return json(res,403,{error:'Só administrador.'});
-   if(p==='/api/admin/users')return json(res,200,{version:BOT_VERSION,vipChannelConfigured:telegramVip.enabled,vipStats:await telegramVip.getStats(),
+   if(p==='/api/admin/users')return json(res,200,{version:BOT_VERSION,vipChannelConfigured:telegramVip.enabled,vipStats:await telegramVip.getStats(),execution:telegramVip.executionStatus(),
      users:await q('SELECT u.id,u.name,u.email,u.role,u.status,u.created,i.invite_link FROM users u LEFT JOIN vip_invites i ON i.user_id=u.id ORDER BY u.id DESC')
       .catch(()=>q('SELECT id,name,email,role,status,created FROM users ORDER BY id DESC')),
      requests:await q("SELECT r.id,r.user_id,r.status,r.created,u.name,u.email FROM vip_requests r JOIN users u ON u.id=r.user_id ORDER BY r.id DESC")});
+   if(p==='/api/admin/backtest'){
+    const asset=['XAUUSD','BTCUSD'].includes(url.searchParams.get('asset'))?url.searchParams.get('asset'):'XAUUSD';
+    const tf=['30m','1h','4h'].includes(url.searchParams.get('tf'))?url.searchParams.get('tf'):'1h';
+    const hist=await marketData.history(asset,tf,4);
+    return json(res,200,{version:BOT_VERSION,execution:telegramVip.executionStatus(),
+     backtest:runBacktest({asset,timeframe:tf,candles:hist.candles,source:hist.source}),
+     sourceWarning:hist.sourceWarning});}
    const b=await body(req);
    if(p==='/api/admin/set-role'){
     if(!['FREE','VIP'].includes(b.role))return json(res,400,{error:'Role inválido.'});

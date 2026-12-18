@@ -1279,11 +1279,39 @@ export function detectChartPattern(candles, atrVal = null) {
       break;
     }
   }
+
+  // --- Onda de Wolfe alta/baixa: 5 pontos (1-2-3-4-5), ponto 5 na
+  // "sweet zone" além da linha 1-3; só confirma quando o fecho volta
+  // para dentro cruzando a linha 1-3 na direção da reversão. Objetivo
+  // medido = linha 1-4 projetada (só referência de espaço).
+  if (alt.length >= 5) {
+    const [w1, w2, w3, w4, w5] = alt.slice(-5);
+    if (w5.i >= n - 25 && w5.i - w1.i >= 12) {
+      const line13 = lineThrough(w1, w3), line14 = lineThrough(w1, w4);
+      const target = line14(n - 1);
+      if (w1.type === 'lo' && w3.p < w1.p - 0.3 * scale &&
+          w4.p < w2.p - 0.3 * scale && w4.p > w3.p &&
+          w5.p < w3.p && w5.p <= line13(w5.i) + 0.1 * scale &&
+          target > line13(n - 1)) {
+        push('wolfe-wave-bullish', 'onda de Wolfe de alta', 'bullish',
+             line13, target - line13(n - 1),
+             ['5 pontos, ponto 5 na sweet zone além da linha 1-3, fecho de volta para dentro; objetivo linha 1-4']);
+      }
+      if (w1.type === 'hi' && w3.p > w1.p + 0.3 * scale &&
+          w4.p > w2.p + 0.3 * scale && w4.p < w3.p &&
+          w5.p > w3.p && w5.p >= line13(w5.i) - 0.1 * scale &&
+          target < line13(n - 1)) {
+        push('wolfe-wave-bearish', 'onda de Wolfe de baixa', 'bearish',
+             line13, line13(n - 1) - target,
+             ['5 pontos, ponto 5 na sweet zone além da linha 1-3, fecho de volta para dentro; objetivo linha 1-4']);
+      }
+    }
+  }
   if (!candidates.length) return none;
   // Prioridade: quebra mais fresca; na mesma frescura, padrões de
   // reversão (cabeça e ombros, duplo/triplo, montanhas/rios, cup)
   // vencem leituras geométricas genéricas (triângulo/canal/retângulo).
-  const reversal = /head-and-shoulders|double-|triple-|mountains|rivers|cup/;
+  const reversal = /head-and-shoulders|double-|triple-|mountains|rivers|cup|wolfe/;
   candidates.sort((a, b) => a.breakoutCandlesAgo - b.breakoutCandlesAgo ||
     (reversal.test(b.pattern) - reversal.test(a.pattern)) ||
     b.heightAtr - a.heightAtr);
@@ -1508,6 +1536,38 @@ export function detectBasePattern(candles, atrVal = null) {
   const best = candidates[0];
   return make(best.pattern, best.label, best.pivot, best.depth, best.len,
               best.context);
+}
+
+
+// Sessões Londres/Nova Iorque como CONTEXTO de volatilidade (sobretudo
+// ouro): horas locais reais com DST via Intl. Não dá direção nem
+// pontua compra/venda — só diz se o mercado está na janela ativa
+// (Londres 08:00–16:30, Nova Iorque 09:30–16:00 locais) ou calma.
+export function sessionContext(timestamp, asset = null) {
+  const ts = Number(timestamp);
+  if (!Number.isFinite(ts)) return { label: 'desconhecida', london: false,
+    newYork: false, overlap: false, volatility: 'desconhecida', goldNote: null };
+  const localMinutes = (tz) => {
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: tz,
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ts));
+    const h = +parts.find((x) => x.type === 'hour').value;
+    const m = +parts.find((x) => x.type === 'minute').value;
+    return h * 60 + m;
+  };
+  const lon = localMinutes('Europe/London'), ny = localMinutes('America/New_York');
+  const london = lon >= 8 * 60 && lon < 16 * 60 + 30;
+  const newYork = ny >= 9 * 60 + 30 && ny < 16 * 60;
+  const overlap = london && newYork;
+  const label = overlap ? 'Londres/Nova Iorque (sobreposição)'
+    : london ? 'Londres' : newYork ? 'Nova Iorque'
+    : lon < 8 * 60 ? 'Ásia / pré-Londres' : 'fecho / fora de sessão';
+  const volatility = overlap ? 'alta' : (london || newYork) ? 'média-alta' : 'baixa';
+  const isGold = asset === 'XAUUSD';
+  const goldNote = !isGold ? null
+    : overlap ? 'sobreposição Londres/Nova Iorque — janela de maior volatilidade do ouro'
+    : (london || newYork) ? `sessão de ${label} ativa — volatilidade do ouro favorável`
+    : 'fora de Londres/Nova Iorque — volatilidade do ouro baixa, cautela com rompimentos fracos';
+  return { label, london, newYork, overlap, volatility, goldNote };
 }
 
 export function analyze(asset, tf, cs, options = {}) {
@@ -1790,6 +1850,8 @@ export function analyze(asset, tf, cs, options = {}) {
   if (volatilityPercentile !== null && volatilityPercentile >= 90) {
     reasons.push(`Volatilidade alta (ATR no percentil ${volatilityPercentile}) — risco maior`);
   }
+  const sessCtx = sessionContext(Number.isFinite(now) ? now : confirm.t, asset);
+  if (sessCtx.goldNote) reasons.push(`Sessão ${sessCtx.label}: ${sessCtx.goldNote}`);
   // Volume (só fiável)
   if (volumeReliable) {
     let volScore = 0;
@@ -1957,9 +2019,7 @@ export function analyze(asset, tf, cs, options = {}) {
   const confidence = Math.min(95, Math.round(50 + Math.abs(score) / 2));
   const fmt = (v) => v === null || v === undefined || !Number.isFinite(Number(v))
     ? null : +Number(v).toFixed(asset === 'BTCUSD' ? 1 : 2);
-  const sessionHour = new Date(Number.isFinite(now) ? now : last.t).getUTCHours();
-  const session = sessionHour < 7 ? 'Ásia' : sessionHour < 12 ? 'Londres'
-    : sessionHour < 16 ? 'Londres/Nova Iorque' : sessionHour < 21 ? 'Nova Iorque' : 'fecho';
+  const session = sessCtx.label;
   return {
     id: `${asset}-${tf}-${last.t}-${dir}`, asset, timeframe: tf, direction: dir,
     version: BOT_VERSION,
@@ -2042,7 +2102,9 @@ export function analyze(asset, tf, cs, options = {}) {
       volumeReliable, volumeRatio: volumeRatio === null ? null : +volumeRatio.toFixed(2),
       obvSlope: obvInfo.slope === null ? null : +obvInfo.slope.toFixed(2),
       mfi: mfiVal === null ? null : +mfiVal.toFixed(1), vwap: fmt(vwap),
-      session, ema21DistanceAtr: +extensionAtr.toFixed(2),
+      session, sessionLondon: sessCtx.london, sessionNewYork: sessCtx.newYork,
+      sessionOverlap: sessCtx.overlap, sessionVolatility: sessCtx.volatility,
+      sessionGoldNote: sessCtx.goldNote, ema21DistanceAtr: +extensionAtr.toFixed(2),
       candleBodyAtr: +bodyAtr.toFixed(2),
       confirmation: liveOpen ? 'vela fechada' : 'última vela',
       closedCandleAt: new Date(confirm.t).toISOString(),

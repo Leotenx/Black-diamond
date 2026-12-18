@@ -232,7 +232,9 @@ volume, níveis e estrutura.
   cabeça e ombros/invertido, topo/fundo duplo e triplo, três
   montanhas/rios, bandeira e flâmula alta/baixa, cunha
   ascendente/descendente, triângulo ascendente/descendente/simétrico,
-  retângulo, canal alta/baixa, alargamento e cup and handle/invertido.
+  retângulo, canal alta/baixa, alargamento, cup and handle/invertido e onda de Wolfe alta/baixa
+  (5 pontos, ponto 5 na sweet zone além da linha 1-3, só confirma
+  com fecho de volta para dentro; objetivo linha 1-4).
   Confirmado a favor pontua (+8) e conta como estrutura/green flag;
   confirmado contra retém o VIP. Quebra + reteste da neckline é
   gatilho próprio e o stop fica além da estrutura (neckline + buffer,

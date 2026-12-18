@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   analyze, validateCandles, ema, rsiSeries, atr, macd, adx, supertrend,
   stochastic, cci, bollinger, keltner, donchian, classicPivots,
-  obv, mfi, sessionVwap, BOT_VERSION, classifyBreakoutCandle, detectChartPattern,
+  obv, mfi, sessionVwap, BOT_VERSION, classifyBreakoutCandle, detectChartPattern, sessionContext,
 } from './indicators.js';
 
 const candle = (t, c, v = 100, spread = 1) =>
@@ -676,4 +676,45 @@ test('analyze expõe divergência/base sem mudar TP 1:1/1:2/1:3', () => {
   assert.ok('basePattern' in s.indicators);
   const risk = Math.abs(s.entry - s.stopLoss);
   assert.ok(Math.abs(Math.abs(s.takeProfit3 - s.entry) - 3 * risk) < 0.2);
+});
+
+test('onda de Wolfe alta/baixa só com fecho de volta para dentro da linha 1-3', () => {
+  // Alta: 1=102 fundo, 2=112, 3=98, 4=106, 5=94 (sweet zone), confirma 101.
+  const bullCs = pathCandles([104, 102, 112, 98, 106, 94]);
+  bullCs.push(C(94, 96.2, 94.2, 96), C(96, 99.2, 96.2, 99), C(99, 101.2, 99.2, 101));
+  const bull = detectChartPattern(bullCs, 2);
+  assert.equal(bull.pattern, 'wolfe-wave-bullish', JSON.stringify(bull));
+  assert.equal(bull.direction, 'bullish');
+  assert.ok(bull.measuredTarget > bull.neckline);
+  const forming = detectChartPattern(pathCandles([104, 102, 112, 98, 106, 94, 95]), 2);
+  assert.notEqual(forming.pattern, 'wolfe-wave-bullish'); // sem confirmação
+  const bearCs = pathCandles([108, 110, 100, 114, 106, 118]);
+  bearCs.push(C(118, 117.8, 115.8, 116), C(116, 115.8, 112.8, 113), C(113, 112.8, 110.8, 111));
+  const bear = detectChartPattern(bearCs, 2);
+  assert.equal(bear.pattern, 'wolfe-wave-bearish', JSON.stringify(bear));
+  assert.equal(bear.direction, 'bearish');
+  assert.ok(bear.measuredTarget < bear.neckline);
+});
+
+test('sessões Londres/Nova Iorque com DST como contexto do ouro', () => {
+  // 18 dez 2026 15:00 UTC = 15:00 Londres, 10:00 Nova Iorque: sobreposição.
+  const over = sessionContext(Date.UTC(2026, 11, 18, 15, 0), 'XAUUSD');
+  assert.equal(over.overlap, true); assert.equal(over.volatility, 'alta');
+  assert.match(over.goldNote, /maior volatilidade/);
+  // Verão: 15 jul 2026 13:30 UTC = 14:30 Londres (BST), 09:30 NY: sobreposição.
+  assert.equal(sessionContext(Date.UTC(2026, 6, 15, 13, 30), 'XAUUSD').overlap, true);
+  // 03:00 UTC inverno: fora das duas, volatilidade baixa.
+  const calm = sessionContext(Date.UTC(2026, 11, 18, 3, 0), 'XAUUSD');
+  assert.equal(calm.london, false); assert.equal(calm.newYork, false);
+  assert.match(calm.goldNote, /baixa/);
+  // BTC: contexto de sessão sem nota de ouro.
+  assert.equal(sessionContext(Date.UTC(2026, 11, 18, 15, 0), 'BTCUSD').goldNote, null);
+});
+
+test('pin bar/pavio já detectado com contexto', () => {
+  const down = Array.from({ length: 20 }, (_, i) => C(110 - i * 0.5, 110 - i * 0.5 + 0.3, 110 - i * 0.5 - 0.3, 110 - i * 0.5 - 0.2));
+  const pin = detectCandlePattern([...down, C(100, 100.6, 94, 100.4)],
+    { support: 99, resistance: 112, atr: 2 });
+  assert.ok(['bullish pin bar', 'bullish hammer'].includes(pin.pattern), pin.pattern);
+  assert.equal(pin.direction, 'bullish');
 });

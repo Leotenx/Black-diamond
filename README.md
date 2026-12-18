@@ -244,7 +244,9 @@ volume, níveis e estrutura.
   cabeça e ombros/invertido, topo/fundo duplo e triplo, três
   montanhas/rios, bandeira e flâmula alta/baixa, cunha
   ascendente/descendente, triângulo ascendente/descendente/simétrico,
-  retângulo, canal alta/baixa, alargamento e cup and handle/invertido.
+  retângulo, canal alta/baixa, alargamento, cup and handle/invertido e onda de Wolfe alta/baixa
+  (5 pontos, ponto 5 na sweet zone além da linha 1-3, só confirma
+  com fecho de volta para dentro; objetivo linha 1-4).
   Confirmado a favor pontua (+8) e conta como estrutura/green flag;
   confirmado contra retém o VIP. Quebra + reteste da neckline é
   gatilho próprio e o stop fica além da estrutura (neckline + buffer,
@@ -254,6 +256,12 @@ volume, níveis e estrutura.
   estrutura (reteste/rompimento/zona/suporte-resistência + buffer
   0,1× ATR) só se ficar entre 1,6× e 2,4× ATR; TP 1:1/1:2/1:3 do
   risco real; gestão scale out/trailing sugerida nas mensagens.
+  Sessões Londres (08:00–16:30) e Nova Iorque (09:30–16:00, horas
+  locais com DST) entram só como contexto de volatilidade do ouro
+  (sobreposição = janela mais ativa; fora = cautela) — não dão
+  direção nem pontuam compra/venda. Pin bar/pavio de rejeição já
+  existia com contexto. Nomes sem definição (Ticksban/Docking/
+  TheFich) não foram inventados.
   A mensagem mostra rompimento, padrão (forte/moderado), green flags,
   gatilho/reteste e zona. Sem promessa de acerto.
 - **Fora por redundância:** Ichimoku (sobrepõe EMA/estrutura, com
@@ -285,3 +293,26 @@ volume, níveis e estrutura.
   garantem acertos nem lucro. Esperado no VIP entrada cedo: tentativas nos dois ativos de dia
   e até 10 a decorrer quando o mercado der
   (até 15/dia é teto), sem garantia de quantidade, TP3 nem resultado.
+
+## Backtest, custos, execução opcional e EA MT5 demo
+
+- **Backtest honesto no Admin** (botões Ouro/BTC 30m/1h): histórico
+  público gratuito paginado das mesmas fontes do site (OKX/Binance/
+  Kraken públicas), walk-forward sem lookahead, mesmo filtro VIP,
+  gestão em terços com breakeven/protegido, relatório com operações,
+  win rate, bruto/líquido em R, drawdown e limites declarados.
+  Passado não garante futuro.
+- **Custos**: spread+slippage ESTIMADOS por ativo/hora/sessão aplicados
+  ao journal (cost_r/net_result_r; líquido no Admin) e ao backtest.
+  Não é o spread real de nenhuma corretora.
+- **Ponte de execução opcional DESLIGADA por defeito**: webhook só com
+  `EXECUTION_WEBHOOK_ENABLED=true`, `EXECUTION_WEBHOOK_URL=https://...`
+  e `EXECUTION_WEBHOOK_SECRET=...` nas Environment Variables do Render
+  (nunca no código/GitHub/chat), assinado HMAC-SHA256. Só entrega o
+  evento abertura/fecho ao endpoint configurado — não é corretora
+  ligada nem garante execução real.
+- **EA MetaTrader 5 demo**: `BlackDiamondDemoEA.mq5` + guia simples
+  `GUIA-EA-MT5-DEMO.md`. WebRequest ao site, só demo por defeito
+  (`InpAllowReal=false`), lote fixo pequeno configurável, SL/TP,
+  parciais/breakeven/trailing protegido, magic number, sem
+  credenciais no código.
