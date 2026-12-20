@@ -198,6 +198,17 @@ volume, níveis e estrutura.
 - **Níveis/estrutura:** suporte/resistência de swings, pivots clássicos
   do dia anterior, Donchian 20, Fibonacci (zona dourada 38,2–61,8%),
   HH/HL/LH/LL, BOS, CHoCH, liquidity sweep, FVG, order block.
+  **Smart Money/ICT (20/12/2026, foto Institutional Trader):** BOS/CHoCH
+  por fecho além de swing com displacement; liquidity sweep/grab em
+  swing, máximos/mínimos iguais e linha de tendência (trendline
+  liquidity: pavio além + fecho de volta); FVG e order block como
+  zonas com limites e estado (unfilled/mitigated; preenchido ou
+  partido por fecho além deixa de contar). Entrada Smart Money só
+  confirmada na sequência sweep → BOS/CHoCH → displacement →
+  regresso a FVG/order block ativo + vela de confirmação; sem
+  regresso/confirmação fica "a formar" (neutro, não veta nem é
+  gatilho). Confirmado a favor pontua e é gatilho/estrutura/green
+  flag; confirmado contra retém o VIP. Sem promessa de resultado.
   Não comprar colado à resistência nem vender colado ao suporte
   (< 0,35× ATR retém o sinal VIP).
   **Rompimento respeitado (18/12/2026, regra da foto do Leomonde):**

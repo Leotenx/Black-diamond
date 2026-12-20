@@ -241,6 +241,7 @@ export function greenFlagsFor(signal) {
     (ind.chartPatternDirection === favorWord && ind.chartPatternConfirmed) ||
     (ind.basePatternDirection === favorWord && ind.basePatternConfirmed) ||
     strongBreakoutFavor || ind.rejectionDirection === favorWord ||
+    (ind.smartMoneyStatus === 'confirmed' && ind.smartMoneyDirection === favorWord) ||
     ind.retestDirection === favorWord || ind.volumeConfirmation === favorWord;
   const flags = [
     { key: 'level', label: 'suporte/resistência com espaço', ok: levelSpace },
@@ -362,7 +363,9 @@ export function assessVipMoment(signal) {
   const zoneFavor = ind.zoneFavor === favorWord;
   const chartFavor = ind.chartPatternDirection === favorWord && ind.chartPatternConfirmed;
   const baseFavor = ind.basePatternDirection === favorWord && ind.basePatternConfirmed;
-  const structureFavor = strongBreakoutFavor || retestFavor || rejectionFavor || chartFavor || baseFavor ||
+  const smcFavor = ind.smartMoneyStatus === 'confirmed' &&
+    ind.smartMoneyDirection === favorWord;
+  const structureFavor = strongBreakoutFavor || retestFavor || rejectionFavor || chartFavor || baseFavor || smcFavor ||
     zoneFavor || ind.breakoutValid === true ||
     (buy && (structureWord === 'bullish' || ind.bos === 'bullish' ||
              ind.choch === 'bullish' || /^Bullish\b/.test(String(ind.structure || '')) ||
@@ -414,6 +417,12 @@ export function assessVipMoment(signal) {
   if (ind.basePatternConfirmed && ind.basePatternDirection &&
       ind.basePatternDirection !== favorWord) {
     reasons.push(`base confirmada contra a direção (${ind.basePatternLabel || ind.basePattern}) — retido`);
+  }
+  // Smart Money CONFIRMADO contra (sweep -> BOS/CHoCH -> regresso a
+  // FVG/order block + confirmação) retém; a formar não veta.
+  if (ind.smartMoneyStatus === 'confirmed' && ind.smartMoneyDirection &&
+      ind.smartMoneyDirection !== favorWord) {
+    reasons.push(`Smart Money confirmado contra a direção (${ind.smartMoneyLabel || ind.smartMoneyDirection}) — retido`);
   }
   // Reteste confirmado ou rejeição S/R contra a direção: estrutura
   // fresca contra a entrada — retém (simétrico compra/venda).
@@ -604,6 +613,12 @@ export function formatVipSignal(signal, slot) {
     ? `📉 <b>${esc(ind.divergenceLabel)}</b>` +
       (ind.divergenceContext?.length ? ` (${esc(ind.divergenceContext.join('; '))})` : '')
     : '';
+  const smcLine = ind.smartMoneyLabel
+    ? `🏦 <b>${esc(ind.smartMoneyLabel)}</b>` +
+      (ind.fvgLow ? ` · FVG ${esc(ind.fvgLow)}–${esc(ind.fvgHigh)} (${esc(ind.fvgStatus || 'ativo')})` : '') +
+      (ind.orderBlockLow ? ` · order block ${esc(ind.orderBlockLow)}–${esc(ind.orderBlockHigh)} (${esc(ind.orderBlockStatus || 'ativo')})` : '') +
+      (ind.liquidityGrabType ? ` · liquidity grab ${esc(ind.liquidityGrabType)}` : '')
+    : '';
   const gf = greenFlagsFor(signal);
   const greenFlagsLine = `🟢 Green flags: <b>${gf.count}/3</b> — ` +
     gf.flags.map((f) => `${f.ok ? '✅' : '⬜'} ${esc(f.label)}`).join(' · ');
@@ -637,6 +652,7 @@ export function formatVipSignal(signal, slot) {
     sessionLine,
     baseLine,
     divergenceLine,
+    smcLine,
     greenFlagsLine,
     triggerLine,
     zoneLine,

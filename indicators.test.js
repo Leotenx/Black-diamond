@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   analyze, validateCandles, ema, rsiSeries, atr, macd, adx, supertrend,
   stochastic, cci, bollinger, keltner, donchian, classicPivots,
-  obv, mfi, sessionVwap, BOT_VERSION, classifyBreakoutCandle, detectChartPattern, sessionContext,
+  obv, mfi, sessionVwap, BOT_VERSION, classifyBreakoutCandle, detectChartPattern, sessionContext, detectSmartMoney,
 } from './indicators.js';
 
 const candle = (t, c, v = 100, spread = 1) =>
@@ -717,4 +717,41 @@ test('pin bar/pavio já detectado com contexto', () => {
     { support: 99, resistance: 112, atr: 2 });
   assert.ok(['bullish pin bar', 'bullish hammer'].includes(pin.pattern), pin.pattern);
   assert.equal(pin.direction, 'bullish');
+});
+
+
+test('Smart Money: sweep -> BOS displacement -> regresso FVG + confirmação', () => {
+  const C = (o, h, l, c) => ({ t: 0, o, h, l, c, v: 100 });
+  const cs = [];
+  for (let i = 0; i < 10; i++) {
+    cs.push(C(100, 102, 99, 101), C(101, 101.5, 98, 99),
+            C(99, 100, 98.2, 99.5), C(99.5, 101, 99, 100));
+  }
+  cs.push(C(100, 100.5, 96.5, 99));   // liquidity grab abaixo
+  cs.push(C(100, 100.2, 98.8, 99));   // order block bullish
+  cs.push(C(99, 104.5, 98.8, 104));   // BOS + displacement
+  cs.push(C(104, 105, 101, 104.5));   // FVG 100.2–101
+  cs.push(C(102, 102.5, 100.5, 100.8)); // regresso ao FVG
+  cs.push(C(100.7, 102.4, 100.4, 102.2)); // confirmação
+  cs.forEach((c, i) => { c.t = i * 1800000; });
+  const smc = detectSmartMoney(cs, 5);
+  assert.equal(smc.bos.direction, 'bullish');
+  assert.equal(smc.bos.strong, true);
+  assert.equal(smc.fvg.status, 'mitigated');
+  assert.equal(smc.orderBlock.direction, 'bullish');
+  assert.equal(smc.setup.status, 'confirmed');
+  assert.equal(smc.setup.kind, 'reversal');
+  assert.match(smc.setup.label, /liquidity .* grab → BOS → displacement → regresso a FVG/);
+  // Sem regresso/confirmação: só a formar, não é gatilho.
+  assert.equal(detectSmartMoney(cs.slice(0, -2), 5).setup.status, 'forming');
+  // FVG preenchido por fecho além deixa de contar como zona ativa.
+  const filled = [...cs, C(102, 102.2, 99, 99.5)];
+  filled.forEach((c, i) => { c.t = i * 1800000; });
+  assert.equal(detectSmartMoney(filled, 5).fvg, null);
+  // Espelho bearish confirma igual.
+  const mirror = cs.map((c, i) => ({ t: i * 1800000, o: 200 - c.o,
+    h: 200 - c.l, l: 200 - c.h, c: 200 - c.c, v: 100 }));
+  const bear = detectSmartMoney(mirror, 5);
+  assert.equal(bear.setup.direction, 'bearish');
+  assert.equal(bear.setup.status, 'confirmed');
 });

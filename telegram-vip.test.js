@@ -1396,3 +1396,29 @@ test('base confirmada e divergência RSI na mensagem; base contra retém', () =>
   assert.match(assessVipMoment(sell).reasons.join(';'),
                /base confirmada contra a direção/);
 });
+
+test('Smart Money confirmado na mensagem; contra retém, a formar não veta', () => {
+  const sig = fakeSignal();
+  sig.indicators = { ...sig.indicators,
+    smartMoneyDirection: 'bullish', smartMoneyStatus: 'confirmed',
+    smartMoneyLabel: 'Smart Money bullish confirmado (liquidity equal-lows grab → BOS → displacement → regresso a FVG → vela de confirmação)',
+    fvgLow: 2600, fvgHigh: 2610, fvgStatus: 'mitigated',
+    orderBlockLow: 2590, orderBlockHigh: 2600, orderBlockStatus: 'unmitigated',
+    liquidityGrabType: 'equal-lows' };
+  const text = formatVipSignal(sig, { time: '08:00', signalNumber: 1 });
+  assert.match(text, /Smart Money bullish confirmado/);
+  assert.match(text, /FVG 2600–2610/);
+  assert.match(text, /order block 2590–2600/);
+  const sell = { ...sig, direction: 'SELL', score: -60,
+    indicators: { ...sig.indicators, rsi: 42, macdHist: -1.2,
+                  ema21DistanceAtr: -0.85, structure: 'Bearish LH/LL' },
+    higherTimeframe: { timeframe: '4h', trend: 'bearish' },
+    checklist: { trend: 'bearish', momentum: 'bearish', volatility: 'bearish',
+                 volume: 'neutral', levels: 'bearish', structure: 'bearish' } };
+  assert.match(assessVipMoment(sell).reasons.join(';'),
+               /Smart Money confirmado contra a direção/);
+  const forming = { ...sell, indicators: { ...sell.indicators,
+    smartMoneyStatus: 'forming' } };
+  assert.doesNotMatch(assessVipMoment(forming).reasons.join(';'),
+                      /Smart Money confirmado contra/);
+});

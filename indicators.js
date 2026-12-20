@@ -1539,6 +1539,192 @@ export function detectBasePattern(candles, atrVal = null) {
 }
 
 
+// Smart Money / ICT com confirmação (foto Institutional Trader):
+// estrutura primeiro, liquidity sweep/grab depois, confirmação por
+// BOS/CHoCH com displacement, e entrada só no regresso a FVG/order
+// block ativo com vela de confirmação. Zonas preenchidas/partidas
+// deixam de contar. Sem sequência completa fica "a formar" (neutro),
+// nunca se antecipa nem se promete resultado.
+export function detectSmartMoney(candles, atrVal = null) {
+  const none = { bos: null, choch: null, sweep: null, fvg: null,
+    orderBlock: null, setup: null, context: [] };
+  if (!Array.isArray(candles) || candles.length < 30) return none;
+  const cs = candles.filter((c) => c && [c.o, c.h, c.l, c.c].every(Number.isFinite));
+  if (cs.length < 30) return none;
+  const n = cs.length, last = cs.at(-1);
+  const scale = Number(atrVal) > 0 ? Number(atrVal)
+    : Math.max(...cs.slice(-20).map((c) => c.h - c.l)) || 1;
+  const sw = swings(cs.slice(-120), 2);
+  const off = n - Math.min(n, 120);
+  const hi = sw.hi.map((x) => ({ i: x.i + off, p: x.p }));
+  const lo = sw.lo.map((x) => ({ i: x.i + off, p: x.p }));
+  const body = (c) => Math.abs(c.c - c.o);
+  const range = (c) => Math.max(c.h - c.l, 1e-9);
+
+  // BOS/CHoCH: primeiro fecho além de swing prévio, com deslocamento
+  // mínimo; displacement forte = corpo grande na direção.
+  const bosEvents = [];
+  for (let i = Math.max(5, n - 45); i < n; i++) {
+    const c = cs[i], prev = cs[i - 1];
+    const priorHi = hi.filter((x) => x.i < i - 1).at(-1);
+    const priorLo = lo.filter((x) => x.i < i - 1).at(-1);
+    if (priorHi && prev.c <= priorHi.p && c.c > priorHi.p + 0.05 * scale) {
+      const priorHi2 = hi.filter((x) => x.i < priorHi.i).at(-1);
+      const priorLo2 = lo.filter((x) => x.i < i - 1).at(-2);
+      bosEvents.push({ direction: 'bullish', level: priorHi.p, index: i,
+        age: n - 1 - i, displacementAtr: +(body(c) / scale).toFixed(2),
+        strong: body(c) >= 0.7 * scale && body(c) / range(c) >= 0.5,
+        choch: Boolean(priorHi2 && priorLo && priorLo2 &&
+                       priorHi.p < priorHi2.p && priorLo.p < priorLo2.p) });
+    }
+    if (priorLo && prev.c >= priorLo.p && c.c < priorLo.p - 0.05 * scale) {
+      const priorLo2 = lo.filter((x) => x.i < priorLo.i).at(-1);
+      const priorHi2 = hi.filter((x) => x.i < i - 1).at(-2);
+      bosEvents.push({ direction: 'bearish', level: priorLo.p, index: i,
+        age: n - 1 - i, displacementAtr: +(body(c) / scale).toFixed(2),
+        strong: body(c) >= 0.7 * scale && body(c) / range(c) >= 0.5,
+        choch: Boolean(priorLo2 && priorHi && priorHi2 &&
+                       priorLo.p > priorLo2.p && priorHi.p > priorHi2.p) });
+    }
+  }
+  const bos = bosEvents.at(-1) || null;
+  const choch = bos?.choch ? bos : null;
+
+  // Liquidez: swing, máximos/mínimos iguais e linha de tendência
+  // (trendline liquidity da foto). Grab = pavio além + fecho de volta.
+  const pools = [];
+  for (const x of hi.slice(-6)) pools.push({ side: 'above', level: x.p, index: x.i, type: 'swing' });
+  for (const x of lo.slice(-6)) pools.push({ side: 'below', level: x.p, index: x.i, type: 'swing' });
+  for (let a = 0; a < hi.length; a++) for (let b = a + 1; b < hi.length; b++)
+    if (Math.abs(hi[a].p - hi[b].p) <= 0.1 * scale)
+      pools.push({ side: 'above', level: Math.max(hi[a].p, hi[b].p), index: hi[b].i, type: 'equal-highs' });
+  for (let a = 0; a < lo.length; a++) for (let b = a + 1; b < lo.length; b++)
+    if (Math.abs(lo[a].p - lo[b].p) <= 0.1 * scale)
+      pools.push({ side: 'below', level: Math.min(lo[a].p, lo[b].p), index: lo[b].i, type: 'equal-lows' });
+  const trendLevel = (pts, i) => {
+    if (pts.length < 2) return null;
+    const [p1, p2] = pts.slice(-2);
+    if (p2.i === p1.i) return null;
+    return p2.p + (p2.p - p1.p) / (p2.i - p1.i) * (i - p2.i);
+  };
+  const sweeps = [];
+  for (let i = Math.max(5, n - 25); i < n; i++) {
+    const c = cs[i];
+    const candidates = pools.filter((p) => p.index < i - 1)
+      .map((p) => ({ ...p, levelAt: p.level }));
+    const tlHi = trendLevel(hi.filter((x) => x.i < i - 1), i);
+    const tlLo = trendLevel(lo.filter((x) => x.i < i - 1), i);
+    if (tlHi !== null && hi.at(-1).p < hi.at(-2)?.p)
+      candidates.push({ side: 'above', level: tlHi, levelAt: tlHi, index: hi.at(-1).i, type: 'trendline' });
+    if (tlLo !== null && lo.at(-1).p > lo.at(-2)?.p)
+      candidates.push({ side: 'below', level: tlLo, levelAt: tlLo, index: lo.at(-1).i, type: 'trendline' });
+    for (const p of candidates) {
+      if (p.side === 'above' && c.h > p.levelAt + 0.03 * scale && c.c < p.levelAt)
+        sweeps.push({ direction: 'bearish', side: 'above', type: p.type,
+          level: p.levelAt, index: i, age: n - 1 - i,
+          grabAtr: +((c.h - p.levelAt) / scale).toFixed(2) });
+      if (p.side === 'below' && c.l < p.levelAt - 0.03 * scale && c.c > p.levelAt)
+        sweeps.push({ direction: 'bullish', side: 'below', type: p.type,
+          level: p.levelAt, index: i, age: n - 1 - i,
+          grabAtr: +((p.levelAt - c.l) / scale).toFixed(2) });
+    }
+  }
+  // Preferir o grab mais recente; em empate, equal/trendline > swing.
+  sweeps.sort((a, b) => a.index - b.index ||
+    (a.type === 'swing' ? 0 : 1) - (b.type === 'swing' ? 0 : 1));
+  const sweep = sweeps.at(-1) || null;
+
+  // FVG com zona e estado: ativo só se não foi preenchido/partido.
+  const fvgs = [];
+  for (let i = Math.max(2, n - 45); i < n; i++) {
+    let z = null;
+    if (cs[i].l > cs[i - 2].h + 0.05 * scale)
+      z = { direction: 'bullish', low: cs[i - 2].h, high: cs[i].l, index: i };
+    if (cs[i].h < cs[i - 2].l - 0.05 * scale)
+      z = { direction: 'bearish', low: cs[i].h, high: cs[i - 2].l, index: i };
+    if (!z) continue;
+    let status = 'unfilled';
+    for (let j = i + 1; j < n; j++) {
+      const entered = cs[j].l <= z.high && cs[j].h >= z.low;
+      const closedThrough = z.direction === 'bullish' ? cs[j].c < z.low : cs[j].c > z.high;
+      if (closedThrough) { status = 'filled'; break; }
+      if (entered) status = 'mitigated';
+    }
+    fvgs.push({ ...z, age: n - 1 - i, status,
+      sizeAtr: +((z.high - z.low) / scale).toFixed(2),
+      priceInside: last.c >= z.low && last.c <= z.high,
+      distanceAtr: +(Math.max(z.low - last.c, last.c - z.high, 0) / scale).toFixed(2) });
+  }
+  const fvg = fvgs.filter((z) => z.status !== 'filled').at(-1) || null;
+
+  // Order block: última vela contrária antes do displacement que fez
+  // BOS; zona = corpo dessa vela. Partido por fecho além = inválido.
+  const obs = [];
+  for (const ev of bosEvents.slice(-4)) {
+    let obCandle = null, obIndex = null;
+    for (let i = ev.index - 1; i >= Math.max(0, ev.index - 6); i--) {
+      const opposite = ev.direction === 'bullish' ? cs[i].c < cs[i].o : cs[i].c > cs[i].o;
+      if (opposite) { obCandle = cs[i]; obIndex = i; break; }
+    }
+    if (!obCandle) continue;
+    const z = { direction: ev.direction,
+      low: Math.min(obCandle.o, obCandle.c), high: Math.max(obCandle.o, obCandle.c),
+      index: obIndex, bosIndex: ev.index };
+    let status = 'unmitigated';
+    for (let j = ev.index + 1; j < n; j++) {
+      const entered = cs[j].l <= z.high && cs[j].h >= z.low;
+      const closedThrough = z.direction === 'bullish' ? cs[j].c < z.low : cs[j].c > z.high;
+      if (closedThrough) { status = 'broken'; break; }
+      if (entered) status = 'mitigated';
+    }
+    obs.push({ ...z, age: n - 1 - obIndex, status,
+      priceInside: last.c >= z.low && last.c <= z.high,
+      distanceAtr: +(Math.max(z.low - last.c, last.c - z.high, 0) / scale).toFixed(2) });
+  }
+  const orderBlock = obs.filter((z) => z.status !== 'broken').at(-1) || null;
+
+  // Sequência Smart Money: sweep -> BOS/CHoCH -> regresso a FVG/OB
+  // ativo da mesma direção + vela de confirmação. Sem regresso/
+  // confirmação = a formar, não é gatilho de entrada.
+  let setup = null;
+  if (bos && bos.age <= 30) {
+    const dir = bos.direction, s = dir === 'bullish' ? 1 : -1;
+    const sweepBefore = sweeps.filter((x) => x.direction === dir &&
+      x.index <= bos.index && bos.index - x.index <= 20).at(-1) || null;
+    const zone = [fvg, orderBlock].filter((z) => z && z.direction === dir &&
+      (z.priceInside || z.distanceAtr <= 0.25))
+      .sort((a, b) => a.distanceAtr - b.distanceAtr)[0] || null;
+    const zoneKind = zone === fvg ? 'FVG' : zone === orderBlock ? 'order block' : null;
+    const confirmBody = s * (last.c - last.o);
+    const rejection = dir === 'bullish'
+      ? Math.min(last.o, last.c) - last.l : last.h - Math.max(last.o, last.c);
+    const confirmation = Boolean(zone && confirmBody >= 0.2 * scale &&
+      (body(last) / range(last) >= 0.35 || rejection >= 0.35 * range(last)));
+    const steps = [
+      sweepBefore ? `liquidity ${sweepBefore.type} grab` : null,
+      bos.choch ? 'CHoCH' : 'BOS',
+      bos.strong ? 'displacement' : null,
+      zone ? `regresso a ${zoneKind}` : null,
+      confirmation ? 'vela de confirmação' : null,
+    ].filter(Boolean);
+    setup = { direction: dir,
+      status: confirmation ? 'confirmed' : 'forming',
+      kind: sweepBefore ? 'reversal' : 'continuation',
+      zone: zoneKind, steps,
+      label: confirmation
+        ? `Smart Money ${dir === 'bullish' ? 'bullish' : 'bearish'} confirmado (${steps.join(' → ')})`
+        : `Smart Money ${dir === 'bullish' ? 'bullish' : 'bearish'} a formar (${steps.join(' → ')}; falta regresso a FVG/order block com confirmação)` };
+  }
+  const context = [
+    bos ? `${bos.choch ? 'CHoCH' : 'BOS'} ${bos.direction} em ${bos.level.toFixed(2)}${bos.strong ? ' com displacement' : ''}` : null,
+    sweep ? `liquidity ${sweep.type} grab ${sweep.direction} em ${sweep.level.toFixed(2)}` : null,
+    fvg ? `FVG ${fvg.direction} ${fvg.low.toFixed(2)}–${fvg.high.toFixed(2)} (${fvg.status})` : null,
+    orderBlock ? `order block ${orderBlock.direction} ${orderBlock.low.toFixed(2)}–${orderBlock.high.toFixed(2)} (${orderBlock.status})` : null,
+    setup?.label || null,
+  ].filter(Boolean);
+  return { bos, choch, sweep, fvg, orderBlock, setup, context };
+}
+
 // Sessões Londres/Nova Iorque como CONTEXTO de volatilidade (sobretudo
 // ouro): horas locais reais com DST via Intl. Não dá direção nem
 // pontua compra/venda — só diz se o mercado está na janela ativa
@@ -1631,22 +1817,13 @@ export function analyze(asset, tf, cs, options = {}) {
   // CHoCH: estrutura anterior quebrada no sentido contrário (fecho).
   const choch = (hh && hl && lastLo && confirm.c < lastLo) ? 'bearish'
     : (lh && ll && lastHi && confirm.c > lastHi) ? 'bullish' : null;
-  let fvg = null;
-  for (let i = Math.max(2, closed.length - 20); i < closed.length; i++) {
-    if (closed[i].l > closed[i - 2].h) fvg = 'bullish';
-    if (closed[i].h < closed[i - 2].l) fvg = 'bearish';
-  }
-  // Sweep nas últimas 3 velas fechadas: pavio além do swing, fecho dentro.
-  let sweep = null;
-  for (const candle of closed.slice(-3)) {
-    if (lastLo && candle.l < lastLo && candle.c > lastLo) sweep = 'bullish';
-    if (lastHi && candle.h > lastHi && candle.c < lastHi) sweep = 'bearish';
-  }
-  let ob = null;
-  for (let i = Math.max(0, closed.length - 15); i < closed.length - 1; i++) {
-    if (closed[i].c < closed[i].o && closed[i + 1].c > closed[i].h) ob = 'bullish';
-    if (closed[i].c > closed[i].o && closed[i + 1].c < closed[i].l) ob = 'bearish';
-  }
+  // Smart Money/ICT: BOS/CHoCH com displacement, liquidity grab
+  // (swing/equal highs-lows/trendline), FVG e order block como zonas
+  // ativas (preenchidas/partidas não contam) e sequência completa.
+  const smc = detectSmartMoney(closed, a);
+  const fvg = smc.fvg?.direction || null;
+  const sweep = smc.sweep && smc.sweep.age <= 5 ? smc.sweep.direction : null;
+  const ob = smc.orderBlock?.direction || null;
   // Divergência RSI regular (reversão) e escondida (continuação),
   // só com swings reais e diferença de RSI >= 3 pontos.
   const divergenceInfo = detectRsiDivergence(closed, rsiVals);
@@ -1784,6 +1961,9 @@ export function analyze(asset, tf, cs, options = {}) {
   if (fvg === 'bearish') add(-4, 'Fair Value Gap bearish recente');
   if (ob === 'bullish') add(4, 'Order Block bullish recente');
   if (ob === 'bearish') add(-4, 'Order Block bearish recente');
+  if (smc.setup?.status === 'confirmed') {
+    add(smc.setup.direction === 'bullish' ? 5 : -5, smc.setup.label);
+  } else if (smc.setup) reasons.push(smc.setup.label);
   if (don.breakout === 'bullish') add(5, 'Rompimento Donchian 20 para cima');
   if (don.breakout === 'bearish') add(-5, 'Rompimento Donchian 20 para baixo');
   if (fibGoldenZone) add(impulse === 'bullish' ? 5 : -5,
@@ -1943,7 +2123,9 @@ export function analyze(asset, tf, cs, options = {}) {
                      zoneFavor ? (zoneFavor === 'bullish' ? 1 : -1) : 0,
                      chartPatternInfo.direction === 'bullish' ? 1
                        : chartPatternInfo.direction === 'bearish' ? -1 : 0,
-                     basePatternInfo.pattern ? 1 : 0]),
+                     basePatternInfo.pattern ? 1 : 0,
+                     smc.setup?.status === 'confirmed'
+                       ? (smc.setup.direction === 'bullish' ? 1 : -1) : 0]),
   };
   const dirWord = dir === 'BUY' ? 'bullish' : 'bearish';
   const againstWord = dir === 'BUY' ? 'bearish' : 'bullish';
@@ -1957,7 +2139,11 @@ export function analyze(asset, tf, cs, options = {}) {
     : breakout.quality === 'weak' ? 'fraco — não entrar'
     : breakout.quality === 'moderate' ? 'moderado' : 'sem rompimento';
   const chartFavor = chartPatternInfo.direction === dirWord;
-  const entryTrigger = (chartFavor && chartPatternInfo.retest)
+  const smcFavor = smc.setup?.status === 'confirmed' &&
+    smc.setup.direction === dirWord;
+  const entryTrigger = smcFavor
+    ? `Smart Money confirmado: ${smc.setup.steps.join(' → ')}`
+    : (chartFavor && chartPatternInfo.retest)
     ? `quebra + reteste da neckline (${chartPatternInfo.label})`
     : (dir === 'BUY' && basePatternInfo.pattern)
       ? `rompimento do pivot da base (${basePatternInfo.label})`
@@ -1981,6 +2167,7 @@ export function analyze(asset, tf, cs, options = {}) {
     `${chartPatternInfo.pattern ? ` · padrão gráfico ${chartPatternInfo.label} confirmado` : ''}` +
     `${basePatternInfo.pattern ? ` · base ${basePatternInfo.label} confirmada` : ''}` +
     `${divergence ? ` · ${divergenceInfo.label}` : ''}` +
+    `${smc.setup ? ` · ${smc.setup.label}` : ''}` +
     `${entryTrigger ? ` · gatilho: ${entryTrigger}` : ''}`);
 
   // SL além da estrutura quando isso não alarga absurdamente face a
@@ -1998,10 +2185,12 @@ export function analyze(asset, tf, cs, options = {}) {
        chartPatternInfo.direction === 'bullish' ? chartPatternInfo.neckline : null,
        breakout.direction === 'bullish' ? breakout.level : null,
        basePatternInfo.pattern ? basePatternInfo.pivot : null,
+       smcFavor ? (smc.orderBlock?.low ?? smc.fvg?.low) : null,
        zones.demand?.low, nearestSupport]
     : [retest?.direction === 'bearish' ? retest.level : null,
        chartPatternInfo.direction === 'bearish' ? chartPatternInfo.neckline : null,
        breakout.direction === 'bearish' ? breakout.level : null,
+       smcFavor ? (smc.orderBlock?.high ?? smc.fvg?.high) : null,
        zones.supply?.high, nearestResistance];
   const structuralLevel = invalidationPriority.find((x) =>
     Number.isFinite(x) && (dir === 'BUY' ? x < price : x > price)) ?? null;
@@ -2055,6 +2244,29 @@ export function analyze(asset, tf, cs, options = {}) {
         : 'Mista / transição (possível CHOCH a vigiar)',
       bos: bosBull ? 'bullish' : bosBear ? 'bearish' : null, choch,
       sweep, fvg, orderBlock: ob, divergence,
+      smcBosDirection: smc.bos?.direction || null,
+      smcBosLevel: fmt(smc.bos?.level), smcBosAge: smc.bos?.age ?? null,
+      smcBosStrong: smc.bos?.strong || false,
+      smcBosDisplacementAtr: smc.bos?.displacementAtr ?? null,
+      smcChoch: Boolean(smc.choch),
+      liquidityGrabType: smc.sweep?.type || null,
+      liquidityGrabLevel: fmt(smc.sweep?.level),
+      liquidityGrabAge: smc.sweep?.age ?? null,
+      fvgLow: fmt(smc.fvg?.low), fvgHigh: fmt(smc.fvg?.high),
+      fvgStatus: smc.fvg?.status || null, fvgAge: smc.fvg?.age ?? null,
+      fvgPriceInside: smc.fvg?.priceInside || false,
+      orderBlockLow: fmt(smc.orderBlock?.low),
+      orderBlockHigh: fmt(smc.orderBlock?.high),
+      orderBlockStatus: smc.orderBlock?.status || null,
+      orderBlockAge: smc.orderBlock?.age ?? null,
+      orderBlockPriceInside: smc.orderBlock?.priceInside || false,
+      smartMoneyDirection: smc.setup?.direction || null,
+      smartMoneyStatus: smc.setup?.status || null,
+      smartMoneyKind: smc.setup?.kind || null,
+      smartMoneyZone: smc.setup?.zone || null,
+      smartMoneySteps: smc.setup?.steps || [],
+      smartMoneyLabel: smc.setup?.label || null,
+      smartMoneyContext: smc.context,
       divergenceType: divergenceInfo.type,
       divergenceLabel: divergenceInfo.label,
       divergenceContext: divergenceInfo.context, pattern,
