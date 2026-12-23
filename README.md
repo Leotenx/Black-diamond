@@ -1,6 +1,6 @@
 # 💎 BLACK DIAMOND 5.0 — NOT EVERYONE GETS ACCESS
 
-Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (pagamento único, Revolut @leomonde, ativação manual), VIP entrada cedo (tentativas nos dois ativos nas janelas diurnas; até 10 operações a decorrer quando o mercado der; até 15 sinais/dia é teto, não promessa, sem garantia de quantidade, TP3 nem de lucro) (BTC 24h; ouro 08:00–22:00 em dias úteis; timeframes 30m, 1h e 4h (sem 15m)).
+Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (entrada única: 1. mensagem a @leotenx no Telegram, 2. enviar 160 € conforme as instruções dele, 3. acesso VIP após confirmação), VIP qualidade (tentativas nos dois ativos nas janelas diurnas; poucas operações de qualidade (máx. 2 abertas, 1 por ativo); até 15 sinais/dia é teto, não promessa, sem garantia de quantidade, TP3 nem de lucro) (BTC 24h; ouro 08:00–22:00 em dias úteis; timeframes 30m, 1h e 4h (sem 15m)).
 Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 
 ## Stack (e porquê)
@@ -81,9 +81,9 @@ também passa a “Leo” como palavra inteira, preservando a capitalização
 - Só copia enquanto o canal de origem for público e o bot for admin no destino.
 
 ## Como funciona o VIP
-1. A pessoa regista-se, clica “Pedir ativação VIP” e envia 160 € na Revolut para **@leomonde**.
-2. Fala contigo em @leotenx. Confirmas o pagamento.
-3. No painel Admin, clicas **Ativar VIP** — só então abre a área VIP (até 15 sinais/dia, vitalício, no site e no canal Telegram).
+1. A pessoa manda mensagem a **@leotenx** no Telegram.
+2. Envia **160 €** de entrada vitalício conforme as tuas instruções.
+3. Confirmas e, no painel Admin, clicas **Ativar VIP** — acesso VIP (até 15 sinais/dia, vitalício, no site e no canal Telegram).
 
 ## Canal VIP privado no Telegram (opcional)
 Com `TELEGRAM_BOT_TOKEN` + `TELEGRAM_VIP_CHANNEL_ID` (ID `-100...` do canal
@@ -98,12 +98,12 @@ privado) no Render, o `telegram-vip.js`:
   08:00–22:00 em dias úteis** com o mercado aberto; com o ouro
   fechado só tenta BTC), gerados
   pelo mesmo motor/fontes reais do site, com Entry/SL/TP1-TP3/razões e
-  aviso de risco, **VIP entrada cedo**: tentativas nos dois ativos nas janelas
-  diurnas e até 10 operações a decorrer quando o mercado der
+  aviso de risco, **VIP qualidade**: tentativas nos dois ativos nas janelas
+  diurnas e poucas operações de qualidade (máx. 2 abertas, 1 por ativo)
   (até 15/dia é teto, não promessa; sem garantia de TP3 nem de lucro).
-  Só abre com confiança ≥ 62 coerente com o score, |score| ≥ 18,
-  checklist 5.0 pelo menos 3/6 a favor e no máximo 2 contra,
-  confluência 3/4 ou estrutura a favor, estrutura não contra e travas
+  Só abre com confiança ≥ 68 coerente com o score, |score| ≥ 18,
+  checklist 5.0 pelo menos 4/6 a favor e no máximo 1 contra,
+  confluência 3/4 E estrutura a favor, tendência EMA50/MACD e timeframe maior alinhados, gatilho de vela fechada, estrutura não contra e travas
   de segurança — RSI de entrada cedo (BUY 35–68, SELL 32–65),
   preço esticado da EMA21 (>2,0× ATR retém — entrada tardia), resistência/suporte colado
   (<0,35× ATR), timeframe maior contra forte (|score| ≥40 trava;
@@ -115,7 +115,7 @@ privado) no Render, o `telegram-vip.js`:
   confirmação só veta nos casos de rompimento fraco/padrão contra/
   doji de exaustão acima. Não duplica a
   mesma operação ativa ativo+timeframe+direção nem abre oposta no
-  mesmo ativo+timeframe em <4h; exposição máxima 10 abertas / 6 mesma
+  mesmo ativo+timeframe em <4h; exposição máxima 2 abertas / 2 mesma
   direção / 5 por ativo. Nas janelas diurnas tenta os dois ativos,
   cada um com rotação própria só **30m, 1h e 4h** (sem 15m; ouro
   30m→1h→4h, BTC 1h→4h→30m); à noite só BTC (5× 30m, 3× 1h, 1× 4h).
@@ -194,7 +194,7 @@ volume, níveis e estrutura.
   OBV, MFI, VWAP da sessão UTC. Sem volume fiável fica neutro. O volume
   do ouro nunca veta um sinal VIP — só bónus/malus no
   score/checklist; volume/MFI também já não vetam no BTC (calibração
-  entrada cedo até 10 abertas, 18/12/2026).
+  entrada cedo máx. 2 abertas, 18/12/2026).
 - **Níveis/estrutura:** suporte/resistência de swings, pivots clássicos
   do dia anterior, Donchian 20, Fibonacci (zona dourada 38,2–61,8%),
   HH/HL/LH/LL, BOS, CHoCH, liquidity sweep, FVG, order block.
@@ -281,7 +281,7 @@ volume, níveis e estrutura.
   parcial no TP2 + stop protegido no TP1; resto até TP3. Fechos BE e
   stop protegido são registados como tal, não como SL completo.
   O robô sugere a gestão no sinal — não executa ordens numa corretora.
-- **Risco:** máximo 10 operações abertas (5 por ativo, 6 na mesma
+- **Risco:** máximo 2 operações abertas (1 por ativo, 2 na mesma
   direção), sem duplicar a mesma operação ativa
   ativo+timeframe+direção nem oposta no mesmo ativo+timeframe em <4h;
   2 SL recentes sobem a fasquia (confiança ≥75), 3 SL seguidos pausam
@@ -301,7 +301,7 @@ volume, níveis e estrutura.
   pode atrasar horários; notícias RSS não são feed institucional em
   tempo real; sem order flow, spread real da corretora, execução
   broker/slippage nem backtest longo validado. Mais indicadores não
-  garantem acertos nem lucro. Esperado no VIP entrada cedo: tentativas nos dois ativos de dia
+  garantem acertos nem lucro. Esperado no VIP qualidade: tentativas nos dois ativos de dia
   e até 10 a decorrer quando o mercado der
   (até 15/dia é teto), sem garantia de quantidade, TP3 nem resultado.
 

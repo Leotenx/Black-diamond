@@ -1,10 +1,10 @@
 <!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BLACK DIAMOND 5.0 — NOT EVERYONE GETS ACCESS</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/logo.jpg">
 <style>
-*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#070708;color:#f7f5ef;font-family:Inter,system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:96px}body{margin:0;background:#070708;color:#f7f5ef;font-family:Inter,system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
 body::before{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(720px 420px at 50% -80px,rgba(124,58,237,.28),transparent 65%),radial-gradient(560px 380px at 88% 8%,rgba(212,175,55,.14),transparent 60%)}
 a{color:#e8c96a;text-decoration:none}a:hover{text-decoration:underline}
-header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:14px 22px;background:rgba(10,10,12,.78);backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.08)}
+header{position:sticky;top:0;z-index:100;display:flex;align-items:center;gap:14px;padding:14px 22px;background:rgba(8,8,10,.96);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid rgba(212,175,55,.22)}
 header img{width:42px;height:42px;object-fit:cover;border-radius:14px;border:1px solid rgba(212,175,55,.55)}
 .brand{font-weight:800;letter-spacing:.14em;font-size:15px;line-height:1.15}.brand small{display:block;color:#c9a94e;letter-spacing:.32em;font-size:9px;font-weight:600;margin-top:3px}
 nav{margin-left:auto;display:flex;align-items:center;gap:20px;font-size:14px;font-weight:600}nav a{color:#e9e6dc}nav a:hover{color:#fff;text-decoration:none}
@@ -43,12 +43,15 @@ footer{border-top:1px solid rgba(255,255,255,.09);padding:28px;text-align:center
 .learn .scrollx{overflow-x:auto}.learn .scrollx table{min-width:520px}.learn .formula{border:1px solid rgba(212,175,55,.55);border-radius:18px;padding:14px;font-size:16px}
 .learn .stepnum{display:inline-block;background:#e8c96a;color:#140f00;border-radius:50%;width:22px;height:22px;line-height:22px;text-align:center;font-weight:800;font-size:13px;margin-right:6px}
 @media(max-width:760px){
- header{padding:12px 16px;flex-wrap:wrap}
- #menuBtn{display:inline-block;margin-left:auto}
- nav{display:none;width:100%;margin-left:0;flex-direction:column;align-items:stretch;gap:4px;padding:10px 0 6px}
+ html{scroll-padding-top:84px}
+ body.menu-open{overflow:hidden}
+ header{padding:12px 16px;flex-wrap:nowrap}
+ #menuBtn{display:inline-flex;align-items:center;justify-content:center;margin-left:auto;min-width:46px;min-height:46px;font-size:19px;position:relative;z-index:102}
+ /* Painel opaco por baixo do header: não expande o header sticky nem deixa o conteúdo atravessar */
+ nav{display:none;position:absolute;top:calc(100% + 1px);left:0;right:0;z-index:101;width:auto;margin-left:0;flex-direction:column;align-items:stretch;gap:6px;padding:14px 16px 18px;background:#0b0b0e;background:linear-gradient(180deg,#101016,#0b0b0e);border-bottom:1px solid rgba(212,175,55,.35);box-shadow:0 28px 50px rgba(0,0,0,.75);max-height:calc(100dvh - 72px);overflow-y:auto;-webkit-overflow-scrolling:touch}
  nav.open{display:flex}
- nav a{padding:11px 14px;border-radius:14px;background:rgba(255,255,255,.04)}
- nav button{width:100%;padding:13px}
+ nav a{padding:13px 14px;border-radius:14px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.09)}
+ nav button{width:100%;padding:13px;min-height:46px}
  h2[id],section[id]{scroll-margin-top:84px}
  .grid{grid-template-columns:1fr}
  .hero{padding:48px 6px 40px}.hero img{width:108px;height:108px;border-radius:30px}
@@ -78,7 +81,7 @@ header{box-shadow:0 10px 34px rgba(0,0,0,.4)}
 @media(prefers-reduced-motion:reduce){#bgChart{display:none}}
 </style></head><body>
 <header><img src="/logo.jpg" alt="BLACK DIAMOND"><div class="brand">BLACK DIAMOND<small>NOT EVERYONE GETS ACCESS</small></div>
-<button id="menuBtn" class="ghost" aria-label="Menu" onclick="document.getElementById('mainNav').classList.toggle('open')">☰</button>
+<button id="menuBtn" class="ghost" aria-label="Abrir menu" aria-expanded="false" aria-controls="mainNav" onclick="toggleMenu()">☰</button>
 <nav id="mainNav"><a href="#sinais">Sinais</a><a href="#radar">Radar</a><a href="#aprendizagem">Aprendizagem</a><a href="#noticias">Notícias</a><a href="#planos">Planos</a><a id="adminLink" href="#admin" class="hidden" onclick="show('admin');loadAdmin();return false">👑 Admin</a><span id="who"></span>
 <button class="ghost" onclick="show('auth')">Entrar</button><button onclick="show('auth')">Começar</button><button class="ghost hidden" id="logoutBtn" onclick="logout()">Sair</button></nav></header>
 <div class="wrap">
@@ -99,7 +102,7 @@ Suporte: <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx<
 
 <section id="admin" class="card hidden"><h2>👑 Admin — pedidos VIP e utilizadores</h2><p id="adminMsg"></p><div id="adminBox">A carregar…</div></section>
 
-<h2 id="sinais">Sinais XAU/USD &amp; BTC/USD</h2><p class="muted">FREE: 2 sinais/dia · VIP entrada cedo: tentativas nos dois ativos nas janelas diurnas e até 10 operações a decorrer quando o mercado der, sem garantir quantidade nem TP3. Até 15 sinais/dia é teto, não promessa. Só abre com confiança ≥62, checklist pelo menos 3/6 a favor, confluência 3/4 ou estrutura a favor, estrutura não contra e travas de segurança — RSI extremo, preço esticado, resistência/suporte colado, timeframe maior contra, blackout de notícias USD de alto impacto e dados desatualizados. Gestão breakeven/trailing. Sem garantia de resultado. BTC 24h, ouro 08:00–22:00 em dias úteis. Timeframes: 30m, 1h e 4h. Ouro: fonte primária OKX pública (XAU-USDT-SWAP); se cair para PAXG, o cartão avisa que os níveis podem diferir ~20–25 do XAUUSD da corretora. Clica em “Desbloquear” num sinal. Confidence score é uma pontuação técnica documentada — não é probabilidade de lucro.</p>
+<h2 id="sinais">Sinais XAU/USD &amp; BTC/USD</h2><p class="muted">FREE: 2 sinais/dia · VIP qualidade: tentativas nos dois ativos nas janelas diurnas e poucas operações de qualidade (máx. 2 abertas, 1 por ativo), sem garantir quantidade nem TP3. Até 15 sinais/dia é teto, não promessa. Só abre com confiança ≥68, checklist pelo menos 4/6 a favor e no máx. 1 contra, confluência 3/4 E estrutura a favor, tendência EMA50/MACD e timeframe maior alinhados, gatilho de vela fechada, estrutura não contra e travas de segurança — RSI extremo, preço esticado, resistência/suporte colado, timeframe maior contra, blackout de notícias USD de alto impacto e dados desatualizados. Gestão breakeven/trailing. Reversão confirmada fecha/avisa e o contrário só abre se passar no filtro. Perdas podem acontecer. Sem garantia de resultado. BTC 24h, ouro 08:00–22:00 em dias úteis. Timeframes: 30m, 1h e 4h. Ouro: fonte primária OKX pública (XAU-USDT-SWAP); se cair para PAXG, o cartão avisa que os níveis podem diferir ~20–25 do XAUUSD da corretora. Clica em “Desbloquear” num sinal. Confidence score é uma pontuação técnica documentada — não é probabilidade de lucro.</p>
 <div class="grid" id="signals"></div>
 
 
@@ -175,9 +178,9 @@ Suporte: <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx<
 
 <h2 id="planos">Planos</h2><div class="grid">
 <div class="card"><h3>FREE</h3><p>2 sinais por dia<br>Dashboard + mercados XAU/USD e BTC/USD<br>Telegram FREE</p><button onclick="show('auth')">Começar grátis</button></div>
-<div class="card"><h3>💎 VIP VITALÍCIO — 160 €</h3><p>Pagamento único. VIP entrada cedo, para sempre: tentativas nos dois ativos nas janelas diurnas e até 10 operações a decorrer quando o mercado der. Até 15 trades por dia é teto, não promessa, sem garantia de TP3 nem de lucro. BTC decorre 24h; ouro 08:00–22:00 em dias úteis. Operações 30m, 1h e 4h.<br>
-1. Envia <b>160 €</b> na Revolut para <b>@leomonde</b><br>2. Fala com <a href="https://t.me/leotenx">@leotenx</a> no Telegram<br>
-3. O VIP ativa após confirmação manual do pagamento.</p><button onclick="vipRequest()">Pedir ativação VIP</button><p id="vipMsg"></p></div></div>
+<div class="card"><h3>💎 VIP VITALÍCIO — 160 €</h3><p>Pagamento único. VIP qualidade, para sempre: tentativas nos dois ativos nas janelas diurnas e poucas operações de qualidade (máx. 2 abertas, 1 por ativo). Até 15 trades por dia é teto, não promessa, sem garantia de TP3 nem de lucro. BTC decorre 24h; ouro 08:00–22:00 em dias úteis. Operações 30m, 1h e 4h.<br>
+1. Manda mensagem a <a href="https://t.me/leotenx">@leotenx</a> no Telegram<br>2. Envia <b>160 €</b> de entrada vitalício conforme as instruções dele<br>
+3. Acesso VIP após confirmação.</p><button onclick="vipRequest()">Pedir ativação VIP</button><p id="vipMsg"></p></div></div>
 
 <section id="legal" class="card"><h2>Termos, Privacidade e Aviso de Risco</h2>
 <p>BLACK DIAMOND provides market analysis and educational trading information. Trading financial instruments involves substantial risk and may result in the loss of capital. All trading decisions are made at the user’s own responsibility. Past performance does not guarantee future results. BLACK DIAMOND does not guarantee profits or trading success.</p>
@@ -186,7 +189,16 @@ Suporte: <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx<
 <script>
 let me=null,market=[];
 const $=id=>document.getElementById(id);
-function show(id){$(id).classList.remove('hidden');$(id).scrollIntoView({behavior:'smooth'})}
+// Menu mobile: fecha ao escolher opção, tocar fora, Esc ou passar a desktop.
+function closeMenu(){const n=$('mainNav'),b=$('menuBtn');if(!n)return;n.classList.remove('open');document.body.classList.remove('menu-open');if(b){b.textContent='☰';b.setAttribute('aria-expanded','false');b.setAttribute('aria-label','Abrir menu')}}
+function toggleMenu(){const n=$('mainNav'),b=$('menuBtn');const open=!n.classList.contains('open');n.classList.toggle('open',open);document.body.classList.toggle('menu-open',open&&window.innerWidth<=760);b.textContent=open?'✕':'☰';b.setAttribute('aria-expanded',String(open));b.setAttribute('aria-label',open?'Fechar menu':'Abrir menu')}
+document.addEventListener('DOMContentLoaded',()=>{
+ $('mainNav').addEventListener('click',e=>{if(e.target.closest('a,button'))closeMenu()});
+ document.addEventListener('click',e=>{if(!e.target.closest('header'))closeMenu()});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
+ window.addEventListener('resize',()=>{if(window.innerWidth>760)closeMenu()});
+});
+function show(id){closeMenu();$(id).classList.remove('hidden');$(id).scrollIntoView({behavior:'smooth'})}
 async function api(p,m='GET',b){const r=await fetch(p,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d}
 async function loadAdvancedLearning(){const msg=$('learnAdvancedMsg');
  try{const d=await api('/api/aprendizagem-avancada');

@@ -107,9 +107,9 @@ async function signals(){
 // Canal VIP privado Telegram: convite único ao aceitar VIP + até 15 sinais
 // VIP/dia no total automáticos (de hora a hora 24h Europe/Lisbon: BTC
 // 24h, ouro 08:00–22:00 dias úteis), só nos
-// VIP entrada cedo (telegram-vip.js: dois ativos/janela diurna,
-// até 10 abertas, confiança >=62, checklist
-// >=3/6, confluência 3/4 ou estrutura a favor, estrutura não contra e
+// VIP qualidade (telegram-vip.js: dois ativos/janela diurna,
+// máx. 2 abertas, confiança >=68, checklist
+// >=3/6, confluência 3/4 E estrutura a favor, tendência EMA50/MACD e timeframe maior alinhados, gatilho de vela fechada, estrutura não contra e
 // travas de segurança — RSI extremo, preço esticado, nível colado,
 // timeframe maior contra, blackout e dados válidos). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
 // no Render; sem eles fica desligado sem partir o site. O público continua
@@ -223,7 +223,7 @@ export const server=http.createServer(async(req,res)=>{
    return json(res,200,{signal:sig,usedToday:await usedToday(u),limit:limit(u)})}
   if(p==='/api/vip-request'&&req.method==='POST'){const u=await user(req);if(!u)return json(res,401,{error:'Faz login primeiro.'});
    await q('INSERT INTO vip_requests(user_id,created) VALUES(?,?)',[u.id,new Date().toISOString()]);
-   return json(res,201,{ok:true,message:'Pedido registado. Envia 160 € para Revolut @leomonde e fala com @leotenx no Telegram. O VIP só ativa após confirmação manual.'})}
+   return json(res,201,{ok:true,message:'Pedido registado. 1. Manda mensagem a @leotenx no Telegram. 2. Envia 160 € de entrada vitalício conforme as instruções dele. 3. Acesso VIP após confirmação.'})}
   if(p.startsWith('/api/admin/')){const u=await user(req);if(!u||u.role!=='ADMIN')return json(res,403,{error:'Só administrador.'});
    if(p==='/api/admin/users')return json(res,200,{version:BOT_VERSION,vipChannelConfigured:telegramVip.enabled,vipStats:await telegramVip.getStats(),execution:telegramVip.executionStatus(),
      users:await q('SELECT u.id,u.name,u.email,u.role,u.status,u.created,i.invite_link FROM users u LEFT JOIN vip_invites i ON i.user_id=u.id ORDER BY u.id DESC')

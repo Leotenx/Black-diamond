@@ -110,3 +110,27 @@ test('live fixes: anchor header, diagrama móvel e etiquetas anti-sobreposição
   assert.match(chart, /placedLabels/);
   assert.match(chart, /ETIQUETAS HISTORICAS DO JOURNAL/);
 });
+
+test('menu mobile opaco, sobreposto controlado e fecha sempre', () => {
+  // Header quase opaco por cima de tudo, com blur também no iOS Safari.
+  assert.match(html, /header\{position:sticky;top:0;z-index:100;[^}]*background:rgba\(8,8,10,\.96\);-webkit-backdrop-filter:blur\(14px\)/);
+  // Painel absoluto opaco por baixo do header (não expande o header sticky).
+  assert.match(html, /nav\{display:none;position:absolute;top:calc\(100% \+ 1px\);left:0;right:0;z-index:101;[^}]*background:#0b0b0e/);
+  assert.match(html, /max-height:calc\(100dvh - 72px\);overflow-y:auto/);
+  assert.match(html, /body\.menu-open\{overflow:hidden\}/);
+  assert.match(html, /html\{scroll-padding-top:84px\}/);
+  // Fecho: opção escolhida, toque fora, Esc, resize desktop e show().
+  assert.match(html, /function closeMenu\(\)/);
+  assert.match(html, /\$\('mainNav'\)\.addEventListener\('click',e=>\{if\(e\.target\.closest\('a,button'\)\)closeMenu\(\)\}\)/);
+  assert.match(html, /if\(!e\.target\.closest\('header'\)\)closeMenu\(\)/);
+  assert.match(html, /e\.key==='Escape'\)closeMenu\(\)/);
+  assert.match(html, /window\.innerWidth>760\)closeMenu\(\)/);
+  assert.match(html, /function show\(id\)\{closeMenu\(\);/);
+  assert.match(html, /aria-expanded="false" aria-controls="mainNav" onclick="toggleMenu\(\)"/);
+});
+
+test('regra vitalício: @leotenx primeiro, 160 € pelas instruções dele, sem Revolut/@leomonde', () => {
+  assert.match(html, /1\. Manda mensagem a <a href="https:\/\/t\.me\/leotenx">@leotenx<\/a> no Telegram<br>2\. Envia <b>160 €<\/b> de entrada vitalício conforme as instruções dele<br>\n3\. Acesso VIP após confirmação\./);
+  assert.match(server, /1\. Manda mensagem a @leotenx no Telegram\. 2\. Envia 160 € de entrada vitalício conforme as instruções dele\. 3\. Acesso VIP após confirmação\./);
+  for (const doc of [html, advanced, server]) assert.doesNotMatch(doc, /revolut|@leomonde/i);
+});

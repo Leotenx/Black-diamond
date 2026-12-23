@@ -11,7 +11,7 @@ import {
   createTelegramVip, parseVipChannelId, vipSlotFor, vipAttemptsFor, formatVipSignal, formatChartCaption,
   formatClosedResultCaption, VIP_SLOTS, simulateCandlePath,
   SLOT_WINDOW_MINUTES, assessVipMoment, assessActiveExposure,
-  assessGlobalExposure, assessRiskCooldown, tradeStats,
+  assessGlobalExposure, assessRiskCooldown, tradeStats, assessConfirmedReversal,
   VIP_MIN_CONFIDENCE, VIP_DAILY_LIMIT, VIP_RSI_BUY_MIN, VIP_RSI_BUY_MAX,
   VIP_RSI_SELL_MIN, VIP_RSI_SELL_MAX, VIP_MAX_EMA21_EXTENSION_ATR,
   VIP_MAX_ACTIVE_TRADES, VIP_MAX_ACTIVE_PER_ASSET,
@@ -63,7 +63,7 @@ const fakeSignal = (id = 'XAUUSD-30m-1-BUY') => ({
   confidenceScore: 80, score: 60,
   indicators: { ema9: 2649, ema21: 2645, ema50: 2640, rsi: 58.2, macdHist: 1.2,
                 atr: 6.5, ema21DistanceAtr: 0.85, candleBodyAtr: 0.3,
-                structure: 'Bullish HH/HL' },
+                structure: 'Bullish HH/HL', entryTrigger: 'pullback + reteste confirmado' },
   higherTimeframe: { timeframe: '4h', trend: 'bullish' },
   checklist: { trend: 'bullish', momentum: 'bullish', volatility: 'bullish',
                volume: 'neutral', levels: 'bullish', structure: 'bullish' },
@@ -196,18 +196,18 @@ test('publicação VIP deduplicada: mesmo horário não repete, horário seguint
   const again = await vip.publishDue(new Date('2026-12-16T08:40:00Z'));
   assert.equal(again.skipped, 'already-posted');
   const next = await vip.publishDue(new Date('2026-12-16T09:05:00Z'));
-  assert.equal(next.posted, true);
-  assert.equal(next.postedCount, 2);
+  assert.equal(next.posted, undefined); // modo qualidade: máx. 2 abertas
+  assert.equal(next.skipped, 'active-exposure');
 
   const sends = bot.calls.filter((c) => c.method === 'sendMessage');
-  assert.equal(sends.length, 4);
+  assert.equal(sends.length, 2);
   for (const s of sends) {
     assert.equal(s.payload.chat_id, Number(CHANNEL_ID)); // privado, nunca o público
-    assert.match(s.payload.text, /BLACK DIAMOND 5\.0 VIP/);
+    assert.match(s.payload.text, /BLACK DIAMOND VIP/);
     assert.match(s.payload.text, /Entry/);
-    assert.match(s.payload.text, /Stop Loss/);
+    assert.match(s.payload.text, /SL:/);
     assert.match(s.payload.text, /TP1/);
-    assert.match(s.payload.text, /não.*garantia de lucro|Não é garantia de lucro/i);
+    assert.match(s.payload.text, /Sem garantia de lucro/i);
   }
 });
 
@@ -243,31 +243,31 @@ test('VIP entrada cedo: sinal fraco (confiança 53) fica retido sem reclamar o h
   assert.equal(posted.posted, true);
   const sends = bot.calls.filter((c) => c.method === 'sendMessage');
   assert.equal(sends.length, 1); // 2.ª tentativa: mesmo sinal, duplicado
-  assert.match(sends[0].payload.text, /VIP entrada cedo: até 10 a decorrer/);
+  assert.match(sends[0].payload.text, /Confiança técnica:/); // abertura curta
 });
 
-test('VIP entrada cedo: confiança 62 passa, 61 fica retido; checklist 3/6 chega', async () => {
-  assert.equal(VIP_MIN_CONFIDENCE, 62);
-  assert.equal(VIP_MIN_SCORE, 18);
-  const moderate = { ...fakeSignal('SIG-MODERADO'), confidenceScore: 62, score: 24,
-    checklistSummary: { favorable: 3, against: 2, neutral: 1 },
+test('VIP qualidade: confiança 68 passa, 67 fica retido; checklist 4/6 exigido', async () => {
+  assert.equal(VIP_MIN_CONFIDENCE, 68);
+  assert.equal(VIP_MIN_SCORE, 36);
+  const moderate = { ...fakeSignal('SIG-MODERADO'), confidenceScore: 68, score: 36,
+    checklistSummary: { favorable: 4, against: 1, neutral: 1 },
     indicators: { ema9: 2649, ema21: 2645, ema50: 2640, rsi: 55, macdHist: 0.4,
-                  structure: 'Mista / transição (possível CHOCH a vigiar)' } };
+                  structure: 'Bullish HH/HL', entryTrigger: 'reteste confirmado' } };
   assert.deepEqual(assessVipMoment(moderate), { ok: true, reasons: [] });
-  assert.equal(assessVipMoment({ ...moderate, confidenceScore: 61, score: 22 }).ok, false);
-  // Estrutura a favor chega mesmo com confluência fraca (regra OU).
+  assert.equal(assessVipMoment({ ...moderate, confidenceScore: 67, score: 34 }).ok, false);
+  // Estrutura sozinha já não chega: tendência tem de alinhar.
   const byStructure = { ...moderate, id: 'SIG-ESTRUTURA', entry: 2639,
     indicators: { ...moderate.indicators, rsi: 45, macdHist: -0.2, structure: 'Bullish HH/HL' } };
-  assert.equal(assessVipMoment(byStructure).ok, true);
+  assert.equal(assessVipMoment(byStructure).ok, false);
   const { vip } = makeVip({ getSignal: async () => moderate });
   assert.equal((await vip.publishDue(new Date('2026-12-16T08:05:00Z'))).posted, true);
 });
 
-test('VIP entrada cedo: sem tendência EMA passa; RSI extremo ou sem confiança não', async () => {
+test('VIP qualidade: sem tendência EMA/MACD retém; RSI extremo ou sem confiança também', async () => {
   const noTrend = { ...fakeSignal('SIG-SEM-TENDENCIA'), confidenceScore: 90, score: 80,
     indicators: { ema9: 2630, ema21: 2645, ema50: 2655, rsi: 58, macdHist: 1.2,
                   structure: 'Bullish HH/HL' } };
-  assert.equal(assessVipMoment(noTrend).ok, true); // EMA já não veta
+  assert.equal(assessVipMoment(noTrend).ok, false); // seguir tendência
   const rsiExtreme = { ...fakeSignal('SIG-RSI-EXTREMO'),
     indicators: { ema9: 2649, ema21: 2645, ema50: 2640, rsi: 82, macdHist: 1.2,
                   structure: 'Bullish HH/HL' } };
@@ -283,12 +283,12 @@ test('VIP entrada cedo: sem tendência EMA passa; RSI extremo ou sem confiança 
   }
   // Fallback pelas razões técnicas (sem indicadores numéricos).
   const fromReasons = { ...fakeSignal('SIG-RAZOES'), indicators: {} };
-  assert.equal(assessVipMoment(fromReasons).ok, true);
+  assert.equal(assessVipMoment(fromReasons).ok, false); // sem gatilho/tendência confirmados
 });
 
-test('profissional: BUY com RSI 72.1 fica retido; após pullback (RSI 68) publica na mesma janela', async () => {
-  assert.equal(VIP_RSI_BUY_MIN, 35); assert.equal(VIP_RSI_BUY_MAX, 68);
-  assert.equal(VIP_RSI_SELL_MIN, 32); assert.equal(VIP_RSI_SELL_MAX, 65);
+test('profissional: BUY com RSI 72.1 fica retido; após pullback (RSI 65) publica na mesma janela', async () => {
+  assert.equal(VIP_RSI_BUY_MIN, 40); assert.equal(VIP_RSI_BUY_MAX, 65);
+  assert.equal(VIP_RSI_SELL_MIN, 35); assert.equal(VIP_RSI_SELL_MAX, 60);
   // Operação real das 05:00 de 17/12/2026: BTC 30m BUY, RSI 72.1,
   // estrutura bullish + FVG — antes abria, agora espera pullback.
   const late = { ...fakeSignal('BTCUSD-30m-0500-BUY'), asset: 'BTCUSD',
@@ -303,7 +303,7 @@ test('profissional: BUY com RSI 72.1 fica retido; após pullback (RSI 68) public
               'Fair Value Gap bullish recente'] };
   const held = assessVipMoment(late);
   assert.equal(held.ok, false);
-  assert.match(held.reasons.join(';'), /RSI 72\.1 acima de 68/);
+  assert.match(held.reasons.join(';'), /RSI 72\.1 acima de 65/);
   let signal = late;
   const { vip, bot } = makeVip({ getSignal: async () => signal });
   const r1 = await vip.publishDue(new Date('2026-12-17T05:05:00Z'));
@@ -311,46 +311,46 @@ test('profissional: BUY com RSI 72.1 fica retido; após pullback (RSI 68) public
   assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 0);
   // Pullback dentro da janela: RSI arrefece para 68 e publica no mesmo slot.
   signal = { ...late, id: 'BTCUSD-30m-0520-BUY',
-             indicators: { ...late.indicators, rsi: 68 } };
+             indicators: { ...late.indicators, rsi: 65, entryTrigger: 'pullback confirmado' } };
   assert.equal(assessVipMoment(signal).ok, true);
   const r2 = await vip.publishDue(new Date('2026-12-17T05:20:00Z'));
   assert.equal(r2.posted, true);
   // Limites entrada cedo: BUY RSI 68 passa, 69 não; SELL RSI 32 passa, 31 não.
   const buy68 = { ...fakeSignal('SIG-BUY68'),
-    indicators: { ...fakeSignal().indicators, rsi: 68 } };
+    indicators: { ...fakeSignal().indicators, rsi: 65 } };
   assert.equal(assessVipMoment(buy68).ok, true);
   assert.equal(assessVipMoment({ ...buy68,
-    indicators: { ...buy68.indicators, rsi: 69 } }).ok, false);
+    indicators: { ...buy68.indicators, rsi: 66 } }).ok, false);
   const sellBase = { ...fakeSignal('SIG-SELL'), direction: 'SELL',
     checklist: { trend: 'bearish', momentum: 'bearish', volatility: 'bearish',
                  volume: 'neutral', levels: 'bearish', structure: 'bearish' },
     checklistSummary: { favorable: 5, against: 0, neutral: 1 },
     entry: 2650.5, stopLoss: 2660.9, takeProfit1: 2640.1,
-    indicators: { ema9: 2652, ema21: 2656, ema50: 2662, rsi: 32,
+    indicators: { ema9: 2652, ema21: 2656, ema50: 2662, rsi: 35,
                   macdHist: -1.2, atr: 6.5, ema21DistanceAtr: -0.85,
-                  candleBodyAtr: -0.3, structure: 'Bearish LH/LL' },
+                  candleBodyAtr: -0.3, structure: 'Bearish LH/LL', entryTrigger: 'reteste confirmado' },
     higherTimeframe: { timeframe: '4h', trend: 'bearish' },
     score: -60, confidenceScore: 80,
     reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'Preço abaixo da EMA 50',
               'MACD abaixo da linha de sinal',
               'Estrutura bearish: máximos e mínimos descendentes (LH/LL)'] };
   assert.equal(assessVipMoment(sellBase).ok, true);
-  const sell31 = { ...sellBase, indicators: { ...sellBase.indicators, rsi: 31 } };
+  const sell31 = { ...sellBase, indicators: { ...sellBase.indicators, rsi: 34 } };
   assert.equal(assessVipMoment(sell31).ok, false);
 });
 
 test('segurança: esticado, HTF contra e estrutura contra travam; vela contra não veta sozinha', async () => {
   const base = fakeSignal('SIG-PRO');
-  assert.equal(VIP_MAX_EMA21_EXTENSION_ATR, 2.0);
+  assert.equal(VIP_MAX_EMA21_EXTENSION_ATR, 1.5);
   const stretched = { ...base,
     indicators: { ...base.indicators, ema21DistanceAtr: 2.1 } };
   assert.equal(assessVipMoment(stretched).ok, false);
   assert.match(assessVipMoment(stretched).reasons.join(';'), /esticado 2\.1× ATR/);
   const early = { ...base,
-    indicators: { ...base.indicators, ema21DistanceAtr: 1.9 } };
-  assert.equal(assessVipMoment(early).ok, true); // 1,9× ainda é cedo
+    indicators: { ...base.indicators, ema21DistanceAtr: 1.4 } };
+  assert.equal(assessVipMoment(early).ok, true);
   const atLimit = { ...base,
-    indicators: { ...base.indicators, ema21DistanceAtr: 2.0 } };
+    indicators: { ...base.indicators, ema21DistanceAtr: 1.5 } };
   assert.equal(assessVipMoment(atLimit).ok, true);
   const against = { ...base,
     indicators: { ...base.indicators, structure: 'Bearish LH/LL', bos: 'bearish' } };
@@ -361,16 +361,16 @@ test('segurança: esticado, HTF contra e estrutura contra travam; vela contra n�
   assert.match(assessVipMoment(htfAgainst).reasons.join(';'), /timeframe maior \(4h\) contra/);
   const htfNeutral = { ...base,
     higherTimeframe: { timeframe: '4h', trend: 'neutral' } };
-  assert.equal(assessVipMoment(htfNeutral).ok, true);
+  assert.equal(assessVipMoment(htfNeutral).ok, false);
   const htfDown = { ...base,
     higherTimeframe: { timeframe: '4h', unavailable: true } };
-  assert.equal(assessVipMoment(htfDown).ok, true);
+  assert.equal(assessVipMoment(htfDown).ok, false);
   const spent = { ...base,
-    indicators: { ...base.indicators, rsi: 68, candleBodyAtr: 2.1 } };
-  assert.equal(assessVipMoment(spent).ok, true); // vela já não veta
+    indicators: { ...base.indicators, rsi: 65, candleBodyAtr: 2.1 } };
+  assert.equal(assessVipMoment(spent).ok, true);
   const candleAgainst = { ...base,
     indicators: { ...base.indicators, candleBodyAtr: -1.1 } };
-  assert.equal(assessVipMoment(candleAgainst).ok, true);
+  assert.equal(assessVipMoment(candleAgainst).ok, true); // corpo isolado sem padrão contra
 });
 
 test('VIP entrada cedo: confluência fraca sem estrutura fica retida; confiança coerente exigida', async () => {
@@ -390,7 +390,7 @@ test('VIP entrada cedo: confluência fraca sem estrutura fica retida; confiança
   const inflated = { ...base, confidenceScore: 90, score: 30 };
   assert.match(assessVipMoment(inflated).reasons.join(';'), /incoerente/);
   // Conf. 62/score 24 coerente passa; conf. 60 fica retida.
-  assert.equal(assessVipMoment({ ...base, confidenceScore: 62, score: 24 }).ok, true);
+  assert.equal(assessVipMoment({ ...base, confidenceScore: 68, score: 36 }).ok, true);
   assert.equal(assessVipMoment({ ...base, confidenceScore: 60, score: 20 }).ok, false);
 });
 
@@ -404,7 +404,7 @@ test('exposição ativa: duplicado ativo+timeframe+direção trava; oposta mesmo
     checklistSummary: { favorable: 5, against: 0, neutral: 1 },
     indicators: { ema9: 2652, ema21: 2656, ema50: 2662, rsi: 42,
                   macdHist: -1.2, atr: 6.5, ema21DistanceAtr: -0.85,
-                  candleBodyAtr: -0.3, structure: 'Bearish LH/LL' },
+                  candleBodyAtr: -0.3, structure: 'Bearish LH/LL', entryTrigger: 'reteste confirmado' },
     higherTimeframe: { timeframe: '4h', trend: 'bearish' },
     reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'Preço abaixo da EMA 50',
               'MACD abaixo da linha de sinal',
@@ -441,8 +441,9 @@ test('exposição ativa: duplicado ativo+timeframe+direção trava; oposta mesmo
   assert.equal(heldDup.skipped, 'active-exposure');
   signal = { ...sell, id: 'SIG-EXP-3',
              createdAt: '2026-12-16T12:05:00.000Z' };
-  assert.equal((await vip.publishDue(new Date('2026-12-16T12:05:00Z'))).posted, true);
-  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 2);
+  const heldOpp = await vip.publishDue(new Date('2026-12-16T12:05:00Z'));
+  assert.equal(heldOpp.skipped, 'active-exposure'); // 1 por ativo até fechar/reverter
+  assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 1);
 });
 
 test('mesmo sinal não se repete no mesmo dia em horários diferentes', async () => {
@@ -453,13 +454,29 @@ test('mesmo sinal não se repete no mesmo dia em horários diferentes', async ()
   assert.equal(bot.calls.filter((c) => c.method === 'sendMessage').length, 1);
 });
 
-test('formatVipSignal escapa HTML e inclui aviso de risco', () => {
+test('formatVipSignal: abertura curta — só ativo/direção/confiança/níveis', () => {
   const text = formatVipSignal({ ...fakeSignal(), reasons: ['<script>alert(1)</script>'] },
     { index: 0, time: '08:00' });
   assert.match(text, /sinal 1\/15/);
-  assert.ok(!text.includes('<script>'));
-  assert.match(text, /&lt;script&gt;/);
+  assert.match(text, /XAU\/USD/);
+  assert.match(text, /BUY/);
+  assert.match(text, /Confiança técnica: <b>\d+\/100<\/b>/);
+  assert.match(text, /Entry:/);
+  assert.match(text, /SL:/);
+  assert.match(text, /TP1:.*TP2:.*TP3:/);
   assert.match(text, /risco/i);
+  // Sem texto grande: nada de razões/green flags/gestão/journal.
+  assert.ok(!text.includes('<script>') && !text.includes('&lt;script&gt;'));
+  assert.doesNotMatch(text, /Razões técnicas|Green flags|Gestão 5\.0|Journal|Timeframe maior/);
+  assert.ok(text.split('\n').length <= 8, text);
+  assert.ok(text.length < 500, `mensagem longa demais: ${text.length}`);
+  // Legenda da foto de abertura também curta.
+  const cap = formatChartCaption(
+    { asset: 'XAUUSD', timeframe: '1h', direction: 'BUY', entry: 2650.5,
+      stop_loss: 2640.1, tp1: 2660.9, tp2: 2671.3, tp3: 2681.7 }, 'OPEN', 2650.5);
+  assert.match(cap, /Entry <b>2650\.50<\/b>/);
+  assert.doesNotMatch(cap, /É deste gráfico|Velas reais/);
+  assert.ok(cap.split('\n').length <= 6, cap);
 });
 
 // Integração com o server.js: aceitar VIP no painel gera o convite único,
@@ -641,7 +658,7 @@ test('SL fecha a operação (long e short) com aviso e espera de novo sinal', as
     score: -60,
     indicators: { ema9: 90100, ema21: 90500, ema50: 91000, rsi: 42, macdHist: -25,
                   atr: 625, ema21DistanceAtr: -0.8, candleBodyAtr: -0.3,
-                  structure: 'Bearish LH/LL' },
+                  structure: 'Bearish LH/LL', entryTrigger: 'reteste confirmado' },
     higherTimeframe: { timeframe: '4h', trend: 'bearish' },
     reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'Preço abaixo da EMA 50',
               'MACD abaixo da linha de sinal', 'Estrutura bearish: máximos e mínimos descendentes (LH/LL)'] };
@@ -741,14 +758,14 @@ test('foto do gráfico real na abertura e no fecho TP3, uma vez cada, com reply'
   const opening = photos(bot)[0].payload;
   assert.equal(Number(opening.chat_id), Number(CHANNEL_ID));
   assert.equal(Number(opening.reply_to_message_id), 1); // reply à operação
-  assert.match(opening.caption, /Gráfico real da operação/);
+  assert.match(opening.caption, /XAU\/USD · 30m · 🟢 BUY/); // legenda curta
   assert.ok(!/COMPLETO/.test(opening.caption), 'abertura sem COMPLETO');
   assert.match(opening.caption, /Entry <b>2650\.50<\/b>/);
   assert.match(opening.caption, /TP1 <b>2660\.90<\/b>/);
   assert.match(opening.caption, /TP2 <b>2671\.30<\/b>/);
   assert.match(opening.caption, /TP3 <b>2681\.70<\/b>/);
   assert.match(opening.caption, /SL <b>2640\.10<\/b>/);
-  assert.match(opening.caption, /Não é garantia de lucro/);
+  assert.match(opening.caption, /Sem garantia de lucro/);
   assert.equal(opening.photo.type, 'image/png');
   assert.ok(opening.photo.size > 5000);
   const pngHead = Buffer.from(await opening.photo.blob.arrayBuffer()).subarray(0, 8);
@@ -897,7 +914,7 @@ test('VIP entrada cedo: nível colado e checklist fraco travam; lateral e volume
   assert.equal(assessVipMoment({ ...withInd({
     volumeReliable: true, volumeRatio: 0.1, mfi: 95 }), asset: 'BTCUSD' }).ok, true);
   assert.equal(assessVipMoment({ ...withInd({}),
-    checklistSummary: { favorable: 3, against: 2, neutral: 1 } }).ok, true);
+    checklistSummary: { favorable: 3, against: 2, neutral: 1 } }).ok, false);
   assert.equal(assessVipMoment({ ...withInd({}),
     checklistSummary: { favorable: 2, against: 3, neutral: 1 } }).ok, false);
 });
@@ -998,10 +1015,10 @@ test('calibração 17/12: timeframe maior graduado, volume do ouro sem veto, est
     indicators: { ...base.indicators, volumeReliable: true, volumeRatio: 0.03 },
     higherTimeframe: htf(-16) };
   assert.deepEqual(assessVipMoment(h0800), { ok: true, reasons: [] });
-  // Mensagem honesta: mostra o 4h contra fraco e a fasquia de confiança.
+  // Mensagem de abertura curta: sem detalhe técnico (fica no site/Admin).
   const msg = formatVipSignal(h0800, { time: '08:00', signalNumber: 3 });
-  assert.match(msg, /Timeframe maior \(4h\): tendência de baixa \(score -16\)/);
-  assert.match(msg, /contra fraco \(só passa com confiança >= 75\)/);
+  assert.match(msg, /Confiança técnica: <b>88\/100<\/b>/);
+  assert.doesNotMatch(msg, /Timeframe maior|contra fraco/);
 
   // 09:30 BTC BUY conf. 80: 4h contra fraco (-26) passa nesta trava.
   const h0930 = { ...base, asset: 'BTCUSD', higherTimeframe: htf(-26) };
@@ -1030,7 +1047,7 @@ test('calibração 17/12: timeframe maior graduado, volume do ouro sem veto, est
     checklistSummary: { favorable: 5, against: 0, neutral: 1 },
     indicators: { ema9: 2652, ema21: 2656, ema50: 2662, rsi: 42,
                   macdHist: -1.2, atr: 6.5, ema21DistanceAtr: -0.85,
-                  candleBodyAtr: -0.3, structure: 'Bearish LH/LL' },
+                  candleBodyAtr: -0.3, structure: 'Bearish LH/LL', entryTrigger: 'reteste confirmado' },
     reasons: ['EMA 9 < 21 < 50 (tendência de baixa)', 'Preço abaixo da EMA 50',
               'MACD abaixo da linha de sinal'] };
   assert.equal(assessVipMoment({ ...sell,
@@ -1102,7 +1119,7 @@ test('fonte do ouro: aviso PAXG na mensagem e na legenda; OKX sem aviso', () => 
   const okx = formatVipSignal(
     { ...fakeSignal(), source: 'OKX pública (XAU-USDT-SWAP)' },
     { time: '14:00', signalNumber: 3 });
-  assert.match(okx, /Fonte: OKX pública \(XAU-USDT-SWAP\)/);
+  assert.doesNotMatch(okx, /Fonte:/); // mensagem curta sem fonte (só aviso PAXG)
   assert.ok(!/fonte PAXG/.test(okx));
   const trade = { asset: 'XAUUSD', timeframe: '30m', direction: 'SELL',
     entry: 3648.40, stop_loss: 3662.78, tp1: 3634.02, tp2: 3619.65, tp3: 3605.27 };
@@ -1214,47 +1231,23 @@ test('imagem OPERAÇÃO ENCERRADA: envio falha, retry no ciclo seguinte sem dupl
   assert.equal(photos(bot).filter((c) => /Operação encerrada/.test(c.payload.caption)).length, 1);
 });
 
-test('VIP entrada cedo: conf93 esticado retém, conf86 alinhado passa, exposição 10/6/5 retém', () => {
-  const base = fakeSignal('SIG-ENTRADA-CEDO');
-  assert.equal(VIP_MAX_ACTIVE_TRADES, 10);
-  assert.equal(VIP_MAX_ACTIVE_SAME_DIRECTION, 6);
-  assert.equal(VIP_MAX_ACTIVE_PER_ASSET, 5);
-  // Confiança 93 mas preço esticado 3.7× ATR: entrada tardia trava.
+test('VIP qualidade: esticado retém, alinhado passa, exposição 2/1 retém', () => {
+  const base = fakeSignal('SIG-QUALIDADE');
+  assert.equal(VIP_MAX_ACTIVE_TRADES, 2);
+  assert.equal(VIP_MAX_ACTIVE_SAME_DIRECTION, 2);
+  assert.equal(VIP_MAX_ACTIVE_PER_ASSET, 1);
   const stretched93 = { ...base, confidenceScore: 93, score: 86,
     indicators: { ...base.indicators, ema21DistanceAtr: 3.7 } };
   assert.equal(assessVipMoment(stretched93).ok, false);
-  assert.match(assessVipMoment(stretched93).reasons.join(';'), /esticado/);
-  // Confiança 86 alinhado e cedo (1,9× ATR): passa.
   const aligned86 = { ...base, confidenceScore: 86, score: 72,
-    indicators: { ...base.indicators, ema21DistanceAtr: 1.9 } };
+    indicators: { ...base.indicators, ema21DistanceAtr: 1.4 } };
   assert.deepEqual(assessVipMoment(aligned86), { ok: true, reasons: [] });
-  // 9 abertas ainda pode abrir a 10.ª se não bater direção/ativo.
-  const nine = [
-    ...Array.from({ length: 4 }, () => ({ asset: 'BTCUSD', direction: 'SELL' })),
-    ...Array.from({ length: 4 }, () => ({ asset: 'XAUUSD', direction: 'SELL' })),
-    { asset: 'BTCUSD', direction: 'BUY' },
-  ];
-  assert.equal(assessGlobalExposure(base, nine).ok, true);
-  // Com 10 abertas fica retido pelo teto total.
-  const ten = [...nine, { asset: 'XAUUSD', direction: 'BUY' }];
-  const held = assessGlobalExposure(base, ten);
+  assert.equal(assessGlobalExposure(base, [{asset:'BTCUSD',direction:'SELL'}]).ok, true);
+  const held = assessGlobalExposure(base, [
+    {asset:'BTCUSD',direction:'SELL'},{asset:'XAUUSD',direction:'SELL'}]);
   assert.equal(held.ok, false);
-  assert.match(held.reasons.join(';'), /10 operações abertas \(máximo 10\)/);
-  // Teto mesma direção: 6 BUY abertas retém outro BUY.
-  const sixBuy = [
-    ...Array.from({ length: 3 }, () => ({ asset: 'BTCUSD', direction: 'BUY' })),
-    ...Array.from({ length: 3 }, () => ({ asset: 'XAUUSD', direction: 'BUY' })),
-  ];
-  assert.equal(assessGlobalExposure(base, sixBuy.slice(0, 5)).ok, true);
-  const heldDir = assessGlobalExposure(base, sixBuy);
-  assert.equal(heldDir.ok, false);
-  assert.match(heldDir.reasons.join(';'), /6 operações BUY abertas/);
-  // Teto por ativo: 5 XAU abertas retém outro XAU.
-  const fiveGold = Array.from({ length: 5 }, (_, i) => ({
-    asset: 'XAUUSD', direction: i % 2 ? 'SELL' : 'BUY' }));
-  const heldAsset = assessGlobalExposure(base, fiveGold);
-  assert.equal(heldAsset.ok, false);
-  assert.match(heldAsset.reasons.join(';'), /5 operações abertas em XAUUSD \(máximo 5 por ativo\)/);
+  assert.match(held.reasons.join(';'), /2 operações abertas \(máximo 2\)/);
+  assert.match(held.reasons.join(';'), /1 operações abertas em XAUUSD \(máximo 1 por ativo\)/);
 });
 
 test('VIP respeita rompimento: fraco na direção retém, forte/moderado/sem passa', () => {
@@ -1301,21 +1294,22 @@ test('VIP: padrão engulfing/pin bar contra retém; doji de exaustão retém; a 
   assert.match(assessVipMoment(dojiExhausted).reasons.join(';'), /doji de exaustão/);
 });
 
-test('mensagem VIP mostra rompimento e padrão', () => {
+test('mensagem VIP curta não mostra rompimento nem padrão', () => {
   const sig = { ...fakeSignal('SIG-BRK-MSG'), indicators: {
     ...fakeSignal().indicators, breakoutQuality: 'strong',
     breakoutDirection: 'bullish', breakoutBodyRatio: 0.72,
     pattern: 'bullish engulfing' } };
   const msg = formatVipSignal(sig, { time: '10:00', signalNumber: 1 });
-  assert.match(msg, /Rompimento: <b>forte<\/b> \(corpo 72% da vela\) · padrão: bullish engulfing/);
+  assert.doesNotMatch(msg, /Rompimento|padrão/);
+  assert.match(msg, /Entry:/);
 });
 
-test('VIP: padrão moderado contra não veta isolado; forte contra retém; reteste/rejeição contra retém', () => {
+test('VIP: padrão contra retém mesmo moderado; forte contra retém; reteste/rejeição contra retém', () => {
   const base = fakeSignal('SIG-PATTERN2');
   const moderate = { ...base, indicators: { ...base.indicators,
     pattern: 'bearish hanging man', patternDirection: 'bearish',
     patternStrength: 'moderate' } };
-  assert.equal(assessVipMoment(moderate).ok, true);
+  assert.equal(assessVipMoment(moderate).ok, false); // momento certo: não comprar em vela de venda
   const strong = { ...base, indicators: { ...base.indicators,
     pattern: 'bearish dark cloud cover', patternDirection: 'bearish',
     patternStrength: 'strong' } };
@@ -1333,7 +1327,7 @@ test('VIP: padrão moderado contra não veta isolado; forte contra retém; retes
   assert.equal(assessVipMoment(retestFavor).ok, true);
 });
 
-test('green flags 3/3 e mensagem mostra padrão/gatilho/SL estrutura/scale out', () => {
+test('green flags 3/3 no filtro; mensagem curta sem detalhe técnico', () => {
   const sig = { ...fakeSignal('SIG-GF'), indicators: {
     ...fakeSignal().indicators, breakoutQuality: 'strong', breakoutValid: true,
     breakoutDirection: 'bullish', breakoutBodyRatio: 0.8,
@@ -1345,15 +1339,11 @@ test('green flags 3/3 e mensagem mostra padrão/gatilho/SL estrutura/scale out',
   assert.equal(gf.count, 3);
   assert.equal(assessVipMoment(sig).ok, true);
   const msg = formatVipSignal(sig, { time: '10:00', signalNumber: 1 });
-  assert.match(msg, /Green flags: <b>3\/3<\/b>/);
-  assert.match(msg, /padrão: bullish marubozu \(forte\)/);
-  assert.match(msg, /Gatilho de entrada: <b>confirmação de rompimento<\/b>/);
-  assert.match(msg, /além da estrutura/);
-  assert.match(msg, /scale out\/trailing/);
-  assert.match(msg, /Zona de demanda/);
+  assert.doesNotMatch(msg, /Green flags|Gatilho|scale out|Zona de demanda|além da estrutura/);
+  assert.match(msg, /TP1:.*TP2:.*TP3:/);
 });
 
-test('padrão gráfico confirmado contra retém; a favor mostra na mensagem', () => {
+test('padrão gráfico confirmado contra retém; mensagem curta sem detalhe', () => {
   const against = { ...fakeSignal('SIG-CHART-AGAINST'), indicators: {
     ...fakeSignal().indicators, chartPattern: 'head-and-shoulders',
     chartPatternLabel: 'cabeça e ombros', chartPatternDirection: 'bearish',
@@ -1371,12 +1361,10 @@ test('padrão gráfico confirmado contra retém; a favor mostra na mensagem', ()
     stopLossBasis: 'estrutura' } };
   assert.equal(assessVipMoment(favor).ok, true);
   const msg = formatVipSignal(favor, { time: '10:00', signalNumber: 1 });
-  assert.match(msg, /Padrão gráfico: <b>fundo duplo<\/b> confirmado \(quebra \+ reteste da neckline\)/);
-  assert.match(msg, /objetivo medido 2680 \(só referência de espaço/);
-  assert.match(msg, /além da estrutura/);
+  assert.doesNotMatch(msg, /Padrão gráfico|objetivo medido|além da estrutura/);
 });
 
-test('base confirmada e divergência RSI na mensagem; base contra retém', () => {
+test('base confirmada/divergência no filtro; mensagem curta; base contra retém', () => {
   const sig = fakeSignal();
   sig.indicators = { ...sig.indicators,
     basePattern: 'flat-base', basePatternLabel: 'base flat (plana)',
@@ -1386,8 +1374,7 @@ test('base confirmada e divergência RSI na mensagem; base contra retém', () =>
     divergenceLabel: 'divergência RSI escondida bullish',
     divergenceContext: ['preço em mínimo mais alto, RSI em mínimo mais baixo (continuação de alta)'] };
   const text = formatVipSignal(sig, { time: '08:00', signalNumber: 1 });
-  assert.match(text, /Base:.*base flat \(plana\).*confirmada/);
-  assert.match(text, /divergência RSI escondida bullish/);
+  assert.doesNotMatch(text, /Base:|divergência RSI/);
   const sell = { ...sig, direction: 'SELL', score: -60,
     indicators: { ...sig.indicators, rsi: 42, macdHist: -1.2,
                   ema21DistanceAtr: -0.85, structure: 'Bearish LH/LL' },
@@ -1398,7 +1385,7 @@ test('base confirmada e divergência RSI na mensagem; base contra retém', () =>
                /base confirmada contra a direção/);
 });
 
-test('Smart Money confirmado na mensagem; contra retém, a formar não veta', () => {
+test('Smart Money confirmado no filtro; mensagem curta; contra retém', () => {
   const sig = fakeSignal();
   sig.indicators = { ...sig.indicators,
     smartMoneyDirection: 'bullish', smartMoneyStatus: 'confirmed',
@@ -1407,9 +1394,7 @@ test('Smart Money confirmado na mensagem; contra retém, a formar não veta', ()
     orderBlockLow: 2590, orderBlockHigh: 2600, orderBlockStatus: 'unmitigated',
     liquidityGrabType: 'equal-lows' };
   const text = formatVipSignal(sig, { time: '08:00', signalNumber: 1 });
-  assert.match(text, /Smart Money bullish confirmado/);
-  assert.match(text, /FVG 2600–2610/);
-  assert.match(text, /order block 2590–2600/);
+  assert.doesNotMatch(text, /Smart Money|FVG|order block/);
   const sell = { ...sig, direction: 'SELL', score: -60,
     indicators: { ...sig.indicators, rsi: 42, macdHist: -1.2,
                   ema21DistanceAtr: -0.85, structure: 'Bearish LH/LL' },
@@ -1483,4 +1468,33 @@ test('sequência high/low: TP validado e BE só sem atravessar SL original', () 
   ], t0);
   assert.deepEqual(ambiguous.events, []); // mesma vela TP+SL: contra a operação
   assert.equal(ambiguous.terminal.outcome, 'SL');
+});
+
+test('qualidade/reversão: fecha com confirmação e contrário só depois do filtro', async () => {
+  const buy = fakeSignal('SIG-REV-BUY');
+  const sellStrong = { ...fakeSignal('SIG-REV-SELL'), direction:'SELL', score:-50,
+    confidenceScore:75, entry:2645, stopLoss:2655, takeProfit1:2635,
+    takeProfit2:2625, takeProfit3:2615,
+    checklist:{trend:'bearish',momentum:'bearish',volatility:'bearish',volume:'neutral',levels:'bearish',structure:'bearish'},
+    checklistSummary:{favorable:5,against:0,neutral:1},
+    indicators:{ema9:2644,ema21:2648,ema50:2652,rsi:42,macdHist:-1,atr:6.5,
+      ema21DistanceAtr:-0.5,structure:'Bearish LH/LL',choch:'bearish',
+      entryTrigger:'CHoCH + vela de confirmação'},
+    higherTimeframe:{timeframe:'4h',trend:'bearish'} };
+  const trade = {asset:'XAUUSD',timeframe:'30m',direction:'BUY'};
+  assert.equal(assessConfirmedReversal(trade, sellStrong).ok, true);
+  assert.equal(assessConfirmedReversal(trade,
+    {...sellStrong, indicators:{...sellStrong.indicators, choch:null}}).ok, false);
+  let phase = 0;
+  const {vip, bot} = makeVip({getSignal: async (asset,timeframe) => {
+    if (phase === 0) return {...buy, asset, timeframe};
+    return {...sellStrong, id:`SIG-REV-${asset}-${timeframe}`, asset, timeframe};
+  }});
+  assert.equal((await vip.publishDue(new Date('2026-12-16T08:05:00Z'))).posted, true);
+  phase = 1;
+  const next = await vip.publishDue(new Date('2026-12-16T09:05:00Z'));
+  assert.equal(next.posted, true);
+  const texts = bot.calls.filter(c=>c.method==='sendMessage').map(c=>c.payload.text);
+  assert.ok(texts.some(t=>/Reversão confirmada/.test(t)));
+  assert.ok(texts.some(t=>/SELL/.test(t) && /Entry:/.test(t)));
 });

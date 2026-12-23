@@ -49,7 +49,7 @@ export function setupBlockers(s, calendar, now = Date.now()) {
   const against = s.checklistSummary?.against ?? 0;
   const ev = nextEvent(calendar, now);
   const blockers = [];
-  if (s.confidenceScore < 62) blockers.push(`confiança ${s.confidenceScore} abaixo do mínimo 62`);
+  if (s.confidenceScore < 68) blockers.push(`confiança ${s.confidenceScore} abaixo do mínimo 68`);
   if (fav < 3) blockers.push(`checklist só ${fav}/6 a favor (mínimo 3/6)`);
   if (against > 2) blockers.push(`checklist ${against} contra (máximo 2)`);
   if (!ind.entryTrigger) blockers.push('sem gatilho de entrada confirmado');

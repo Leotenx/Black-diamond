@@ -29,7 +29,7 @@ const calendar = { upcoming: [
 
 test('radar: só XAU/BTC, top setups ordenados, sem 5 ativos inventados', () => {
   const r = buildRadar([
-    sig('BTCUSD', '1h'), sig('XAUUSD', '30m', { confidenceScore: 65 }),
+    sig('BTCUSD', '1h'), sig('XAUUSD', '30m', { confidenceScore: 70 }),
     sig('EURUSD', '1h'), { asset: 'BTCUSD', timeframe: '4h', unavailable: true, error: 'down' },
   ], news, calendar, NOW);
   assert.equal(r.top.length, 2);
