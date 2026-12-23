@@ -9,8 +9,8 @@ O que fica a funcionar:
   tentativas de hora a hora **24h**
   (nas janelas diurnas tenta os dois ativos): o **BTC decorre 24h**
   (também à noite 23:00–07:00 e ao fim de semana) e o **ouro só das
-  08:00 às 22:00 em dias úteis** (com o ouro fechado só tenta BTC), **VIP qualidade**: tentativas nos dois ativos nas janelas
-  diurnas e poucas operações de qualidade (máx. 2 abertas, 1 por ativo)
+  08:00 às 22:00 em dias úteis** (com o ouro fechado só tenta BTC), **VIP por padrão confirmado (sem filtro de qualidade)**: tentativas nos dois ativos nas janelas
+  diurnas e operações por padrão confirmado (máx. 2 abertas, 1 por ativo)
   (até 15/dia é teto, não promessa). Só abre com
   confiança ≥ 68, |score| ≥ 18, checklist pelo menos 4/6 a favor e no máx. 1 contra e
   no máximo 2 contra, confluência 3/4 E estrutura a favor, tendência EMA50/MACD e timeframe maior alinhados, gatilho de vela fechada, estrutura
@@ -36,7 +36,9 @@ O que fica a funcionar:
   (Entry→TP3), zona vermelha (Entry→SL) e linhas Entry/TP1/TP2/TP3/SL com
   os preços marcados. É a foto para explicares às pessoas de onde veio o
   resultado: no TP3 vês o preço atravessar a zona verde; no SL vês o preço
-  voltar à zona vermelha. A foto do fecho leva uma seta bem visível a dizer
+  voltar à zona vermelha. Foto limpa: velas bem visíveis por cima, sem
+  caixa Entry Long/Short no meio nem caixas a tapar o gráfico; preços
+  só à direita. A foto do fecho leva uma seta bem visível a dizer
   **COMPLETO**, a apontar para o ponto onde a operação fechou. A foto do fecho sai uma única vez; se a fonte de
   velas falhar nesse momento, o bot tenta outra vez no minuto seguinte —
   nunca manda gráfico inventado.
@@ -134,7 +136,7 @@ Quem **já entrou** no canal tem de ser removido à mão por ti no Telegram
   duplica e nunca publica sinais inventados. Isto vale também para o BTC
   à noite: 24h é o horário do bot, mas com o site a dormir a noite toda os
   sinais da madrugada falham esses horários (sem rajada de manhã).
-- **VIP qualidade:** confiança ≥ 68 coerente com o score,
+- **VIP por padrão confirmado (sem filtro de qualidade):** confiança ≥ 68 coerente com o score,
   |score| ≥ 18, checklist pelo menos 4/6 a favor e no máx. 1 contra e no máximo 2
   contra, confluência 3/4 E estrutura a favor, tendência EMA50/MACD e timeframe maior alinhados, gatilho de vela fechada, estrutura não contra,
   RSI compra 35–68 / venda 32–65, preço esticado >2,0× ATR da EMA21 retém,
@@ -285,13 +287,13 @@ volume, níveis e estrutura.
   pode atrasar horários; notícias RSS não são feed institucional em
   tempo real; sem order flow, spread real da corretora, execução
   broker/slippage nem backtest longo validado. Mais indicadores não
-  garantem acertos nem lucro. Esperado no VIP qualidade: tentativas nos dois ativos de dia
+  garantem acertos nem lucro. Esperado no VIP por padrão confirmado (sem filtro de qualidade): tentativas nos dois ativos de dia
   e até 10 a decorrer quando o mercado der
   (até 15/dia é teto), sem garantia de quantidade, TP3 nem resultado.
 
 ## Regra interna de verdade VIP (23 dez 2026)
 Prompt/regra permanente: trades boas e verdade acima de quantidade.
-Filtro VIP qualidade: confiança >=68 coerente com score |>=18|,
+Filtro VIP por padrão confirmado (sem filtro de qualidade): confiança >=68 coerente com score |>=18|,
 checklist >=3/6 e <=2 contra, confluência/estrutura/green flags,
 RSI não tardio, preço não esticado >2 ATR, espaço até TP1, timeframe
 maior não contra forte, padrões confirmados contra vetam, blackout,

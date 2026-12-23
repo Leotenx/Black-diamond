@@ -1977,6 +1977,49 @@ export function sessionContext(timestamp, asset = null) {
   return { label, london, newYork, overlap, volatility, goldNote };
 }
 
+// Padrões das fotos + candles CONFIRMADOS (23/12/2026, pedido do
+// Leomonde: tirar o filtro de qualidade). Só isto abre operação:
+// zona oferta/procura+tendência+rejeição+Fibonacci, padrão gráfico
+// confirmado no fecho (AB=CD, 3 vales, triângulo, quebra de
+// resistência...), base/fundo em curva confirmado, Smart Money
+// confirmado (sweep→BOS/CHoCH→FVG/order block), rompimento forte,
+// pullback+reteste, rejeição de nível, pullback confirmado, zona
+// demanda/oferta com vela de confirmação e padrão de vela com
+// contexto. Em formação não conta. Confiança/checklist/RSI/EMA/MACD/
+// timeframe maior/espaço são só informação — já não bloqueiam.
+export function confirmedPatternTriggers(signal) {
+  const ind = signal?.indicators || {};
+  const favorWord = signal?.direction === 'BUY' ? 'bullish'
+    : signal?.direction === 'SELL' ? 'bearish' : null;
+  const all = [];
+  const add = (dir, label) => { if (dir === 'bullish' || dir === 'bearish') all.push({ dir, label }); };
+  if (ind.zoneTrendlineConfirmed) add(ind.zoneTrendlineDirection,
+    `zona+tendência confirmado (${ind.zoneTrendlineLabel || ind.zoneTrendlinePattern || 'oferta/procura'})`);
+  if (ind.chartPatternConfirmed) add(ind.chartPatternDirection,
+    `padrão gráfico confirmado (${ind.chartPatternLabel || ind.chartPattern || 'quebra de linha'})`);
+  if (ind.basePatternConfirmed) add(ind.basePatternDirection || 'bullish',
+    `base/fundo confirmado (${ind.basePatternLabel || ind.basePattern || 'quebra da resistência'})`);
+  if (ind.smartMoneyStatus === 'confirmed') add(ind.smartMoneyDirection,
+    `Smart Money confirmado (${ind.smartMoneyLabel || 'sweep/BOS/FVG'})`);
+  if (ind.breakoutQuality === 'strong') add(ind.breakoutDirection, 'rompimento forte confirmado');
+  add(ind.retestDirection, 'pullback + reteste confirmado');
+  add(ind.rejectionDirection, 'rejeição de nível confirmada');
+  add(ind.pullbackConfirmed, 'pullback confirmado');
+  add(ind.zoneFavor, 'zona demanda/oferta com vela de confirmação');
+  add(ind.patternDirection ||
+    (String(ind.pattern || '').startsWith('bullish') ? 'bullish'
+     : String(ind.pattern || '').startsWith('bearish') ? 'bearish' : null),
+    `padrão de vela confirmado (${ind.pattern || ind.patternDirection})`);
+  if (!all.length && ind.entryTrigger && favorWord)
+    all.push({ dir: favorWord, label: `gatilho confirmado (${ind.entryTrigger})` });
+  return {
+    favor: all.filter((x) => x.dir === favorWord).map((x) => x.label),
+    against: all.filter((x) => favorWord && x.dir !== favorWord).map((x) => x.label),
+    direction: all.length && all.every((x) => x.dir === all[0].dir) ? all[0].dir : null,
+    all,
+  };
+}
+
 export function analyze(asset, tf, cs, options = {}) {
   const now = Number(options.now);
   const quality = validateCandles(cs, tf, Number.isFinite(now) ? now : undefined);
@@ -2277,7 +2320,24 @@ export function analyze(asset, tf, cs, options = {}) {
     if (volScore) add(volScore, `Volume/OBV/MFI/VWAP ${volScore > 0 ? 'comprador' : 'vendedor'}`);
   }
 
-  const dir = score >= 0 ? 'BUY' : 'SELL', s = dir === 'BUY' ? 1 : -1;
+  // Direção pelo padrão confirmado das fotos/candles quando todos os
+  // gatilhos confirmados apontam para o mesmo lado — mesmo que o
+  // score dos indicadores aponte ao contrário (sem filtro de
+  // qualidade, o padrão manda). Gatilhos dos dois lados = conflito,
+  // fica a direção do score e o VIP retém pelo padrão contra.
+  const confirmedDirs = [
+    zoneTrendline.confirmed ? zoneTrendline.direction : null,
+    chartPatternInfo.confirmed ? chartPatternInfo.direction : null,
+    basePatternInfo.confirmed ? (basePatternInfo.direction || 'bullish') : null,
+    smc.setup?.status === 'confirmed' ? smc.setup.direction : null,
+    breakout.quality === 'strong' ? breakout.direction : null,
+    retest?.direction, rejection?.direction, pullbackConfirmed,
+    zoneFavor, patternInfo.direction,
+  ].filter((d) => d === 'bullish' || d === 'bearish');
+  const patternDirection = confirmedDirs.length &&
+    confirmedDirs.every((d) => d === confirmedDirs[0]) ? confirmedDirs[0] : null;
+  const dir = patternDirection ? (patternDirection === 'bullish' ? 'BUY' : 'SELL')
+    : score >= 0 ? 'BUY' : 'SELL', s = dir === 'BUY' ? 1 : -1;
   // Localização face ao nível: comprar colado à resistência (ou vender
   // colado ao suporte) tem mau espaço até ao TP1 — penaliza e o filtro
   // VIP retém os casos colados (<0.35× ATR).
@@ -2447,7 +2507,10 @@ export function analyze(asset, tf, cs, options = {}) {
         ? 'ATR (já além da estrutura)' : 'ATR');
   const entry = price, sl = entry - s * slDist;
   const tp1 = entry + s * slDist, tp2 = entry + s * slDist * 2, tp3 = entry + s * slDist * 3;
-  const confidence = Math.min(95, Math.round(50 + Math.abs(score) / 2));
+  // Confiança honesta face à direção da operação: se o padrão
+  // confirmado virou a direção contra o score, a confiança desce —
+  // nunca inflacionar com |score| do lado contrário.
+  const confidence = Math.max(5, Math.min(95, Math.round(50 + s * score / 2)));
   const fmt = (v) => v === null || v === undefined || !Number.isFinite(Number(v))
     ? null : +Number(v).toFixed(asset === 'BTCUSD' ? 1 : 2);
   const session = sessCtx.label;
@@ -2538,6 +2601,28 @@ export function analyze(asset, tf, cs, options = {}) {
       patternDirection: patternInfo.direction,
       patternStrength: patternInfo.strength, patternContext: patternInfo.context,
       breakoutValid, entryTrigger,
+      confirmedPatternDirection: patternDirection,
+      confirmedPatternTriggers: confirmedPatternTriggers({
+        direction: dir, indicators: {
+          zoneTrendlineConfirmed: zoneTrendline.confirmed,
+          zoneTrendlineDirection: zoneTrendline.direction,
+          zoneTrendlineLabel: zoneTrendline.label,
+          chartPatternConfirmed: chartPatternInfo.confirmed,
+          chartPatternDirection: chartPatternInfo.direction,
+          chartPatternLabel: chartPatternInfo.label,
+          basePatternConfirmed: basePatternInfo.confirmed,
+          basePatternDirection: basePatternInfo.direction,
+          basePatternLabel: basePatternInfo.label,
+          smartMoneyStatus: smc.setup?.status || null,
+          smartMoneyDirection: smc.setup?.direction || null,
+          smartMoneyLabel: smc.setup?.label || null,
+          breakoutQuality: breakout.quality, breakoutDirection: breakout.direction,
+          retestDirection: retest?.direction ?? null,
+          rejectionDirection: rejection?.direction ?? null,
+          pullbackConfirmed, zoneFavor,
+          patternDirection: patternInfo.direction, pattern, entryTrigger,
+        },
+      }).favor,
       retestDirection: retest?.direction ?? null, retestLevel: fmt(retest?.level),
       rejectionDirection: rejection?.direction ?? null,
       rejectionLevel: fmt(rejection?.level),

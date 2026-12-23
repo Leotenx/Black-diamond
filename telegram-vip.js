@@ -12,22 +12,19 @@
 //    tentativas de hora a hora 24h (Europe/Lisbon) — BTC decorre 24h;
 //    ouro só 08:00–22:00 em dias úteis com o mercado aberto. Nas janelas
 //    diurnas tenta os DOIS ativos (ouro + BTC), cada um com rotação
-//    própria 30m/1h/4h, para poder chegar a poucas operações de qualidade (máx. 2 abertas)
+//    própria 30m/1h/4h, para poder chegar a operações só por padrão confirmado (máx. 2 abertas)
 //    quando o mercado der, sem repetir a mesma operação ativa
 //    ativo+timeframe+direção. Gerados pelo motor do site a partir de
-//    dados reais, com entrada cedo e não tarde (confiança >= 68,
-//    |score| >= 36, checklist >= 4/6 a favor e <= 1 contra, confluência
-//    3/4 ou estrutura a favor, estrutura não contra, rompimento da vela
-//    fechada não fraco e sem padrão forte contra; padrões sempre com
-//    contexto/localização/confirmação, gatilho por confirmação de
-//    rompimento ou pullback+reteste quando existirem, 3 green flags
-//    como checklist/confluência), com travas de
-//    segurança a vetar (ver assessVipMoment): RSI BUY 35–68 /
-//    SELL 32–65, preço esticado >2,0× ATR da EMA21 retém (entrada
-//    tardia), resistência/suporte colado, timeframe maior contra forte
-//    (|score| >= 40; fraco só com confiança >= 75), blackout USD, dados
-//    válidos e limites de exposição (2 abertas / 2 mesma direção /
-//    1 por ativo) e cooldown. Nada garante quantidade, TP3 nem lucro.
+//    dados reais. SEM filtro de qualidade (23/12/2026, pedido do
+//    Leomonde): abre só quando um padrão das fotos/candles confirma
+//    na direção (zona+tendência, padrão gráfico, base/fundo, Smart
+//    Money, rompimento forte, reteste, rejeição, pullback, zona
+//    demanda/oferta ou padrão de vela) e nenhum padrão confirmado
+//    está contra. Confiança/checklist/RSI/EMA/MACD/timeframe maior/
+//    espaço são só informação e já não bloqueiam. Mantêm-se só:
+//    dados válidos, blackout USD, exposição (2 abertas / 1 por
+//    ativo), limite diário, duplicados e pausa de risco após SL.
+//    Nada garante quantidade, TP3 nem lucro; abre mais, perde mais.
 //    Os fracos óbvios ficam retidos sem reclamar o horário (tenta outra
 //    vez dentro da janela de 55 min). O confidence score real do motor
 //    vai na mensagem, nunca alterado; nada garante resultado positivo.
@@ -61,13 +58,14 @@
 // Tentativas por janela horária: de dia (08:00–22:00, dias úteis com
 // ouro aberto) tenta os dois ativos, cada um com rotação própria
 // 30m/1h/4h desfasada (ouro 30m→1h→4h, BTC 1h→4h→30m), para poder
-// acumular até poucas operações de qualidade (máx. 2 abertas) sem duplicar a mesma operação
+// acumular até operações só por padrão confirmado (máx. 2 abertas) sem duplicar a mesma operação
 // ativa ativo+timeframe+direção. À noite (23:00–07:00) e com o ouro
 // fechado só BTC, também só 30m/1h/4h. Sem 15m.
 import { renderTradeChartPng, renderClosedResultPng, closedResultSummary } from './trade-chart.js';
 import { costInR } from './trading-costs.js';
 import { createExecutionBridge } from './execution-bridge.js';
 import { PAXG_SOURCE_WARNING, sourceClassFor, sourceWarningFor } from './market-data.js';
+import { confirmedPatternTriggers } from './indicators.js';
 
 const VIP_DAY_TIMEFRAMES = {
   XAUUSD: ['30m', '1h', '4h'],
@@ -112,12 +110,14 @@ export const SLOT_WINDOW_MINUTES = 55;
 // Calibração "máx. 2 abertas, entrada cedo" (18/12/2026, escolha do
 // Leomonde): abrir mais cedo e acumular até 10 a decorrer, sem entrar
 // tarde atrás do preço.
-export const VIP_MIN_CONFIDENCE = 68;
-export const VIP_MIN_SCORE = 36;
-export const VIP_MIN_CHECKLIST_FAVORABLE = 4;
-export const VIP_MAX_CHECKLIST_AGAINST = 1;
-export const VIP_MIN_CONFLUENCE = 3;
-export const VIP_HTF_WEAK_MIN_CONFIDENCE = 75;
+// Sem filtro de qualidade desde 23/12/2026: estes valores já NÃO
+// bloqueiam abertura (ficam só como referência histórica/informação).
+export const VIP_MIN_CONFIDENCE = 0;
+export const VIP_MIN_SCORE = 0;
+export const VIP_MIN_CHECKLIST_FAVORABLE = 0;
+export const VIP_MAX_CHECKLIST_AGAINST = 6;
+export const VIP_MIN_CONFLUENCE = 0;
+export const VIP_HTF_WEAK_MIN_CONFIDENCE = 0;
 export function parseVipChannelId(value) {
   const s = String(value ?? '').trim();
   return /^-100\d{5,}$/.test(s) ? s : null;
@@ -183,7 +183,7 @@ export function vipSlotFor(date, timeZone = 'Europe/Lisbon') {
 }
 
 // Calibração "máx. 2 abertas, entrada cedo" (18/12/2026): o Leomonde
-// quer até poucas operações de qualidade (máx. 2 abertas), mas com entrada antes do tempo —
+// quer até operações só por padrão confirmado (máx. 2 abertas), mas com entrada antes do tempo —
 // não tarde atrás do preço. Só retém:
 //   - confiança técnica >= 62 coerente com o score (score na direção,
 //     |score| >= 36, confiança ≈ 50+|score|/2 — sem inflacionar);
@@ -257,231 +257,32 @@ export function assessVipMoment(signal) {
   const reasons = [];
   const buy = signal?.direction === 'BUY';
   const sell = signal?.direction === 'SELL';
-  if (!buy && !sell) return { ok: false, reasons: ['direção inválida'] };
+  if (!buy && !sell) return { ok: false, reasons: ['direção inválida'], triggers: [] };
   const ind = signal.indicators || {};
-  const text = (signal.reasons || []).join(' | ');
-  const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
-  const entry = num(signal.entry);
-
-  const conf = num(signal.confidenceScore);
-  if (conf === null) reasons.push('confiança em falta');
-  else if (conf < VIP_MIN_CONFIDENCE) reasons.push(`confiança ${conf} < ${VIP_MIN_CONFIDENCE}`);
-  const score = num(signal.score);
-  if (score !== null) {
-    if ((buy && score <= 0) || (sell && score >= 0)) {
-      reasons.push('score contra a direção');
-    } else if (Math.abs(score) < VIP_MIN_SCORE) {
-      reasons.push(`score ${score} fraco (mínimo ${VIP_MIN_SCORE})`);
-    }
-    const expected = Math.min(95, Math.round(50 + Math.abs(score) / 2));
-    if (conf !== null && Math.abs(conf - expected) > 1) {
-      reasons.push(`confiança ${conf} incoerente com o score ${score}`);
-    }
-  }
-
-  let rsi = num(ind.rsi);
-  if (rsi === null) {
-    const m = text.match(/RSI\s+(\d+(?:\.\d+)?)/);
-    if (m) rsi = Number(m[1]);
-  }
-  if (rsi !== null) {
-    if (buy && rsi > VIP_RSI_BUY_MAX) reasons.push(`RSI ${rsi} acima de ${VIP_RSI_BUY_MAX} — entrada tardia, esperar pullback`);
-    else if (buy && rsi < VIP_RSI_BUY_MIN) reasons.push(`RSI ${rsi} abaixo de ${VIP_RSI_BUY_MIN} — momentum contra a compra`);
-    if (sell && rsi < VIP_RSI_SELL_MIN) reasons.push(`RSI ${rsi} abaixo de ${VIP_RSI_SELL_MIN} — entrada tardia, esperar pullback`);
-    else if (sell && rsi > VIP_RSI_SELL_MAX) reasons.push(`RSI ${rsi} acima de ${VIP_RSI_SELL_MAX} — momentum contra a venda`);
-  } else if (/RSI .*zona extrema/.test(text)) {
-    reasons.push('RSI em zona extrema');
-  }
-
-  const e21 = num(ind.ema21), atr = num(ind.atr);
-  let extension = num(ind.ema21DistanceAtr);
-  if (extension === null && entry !== null && e21 !== null && atr) {
-    extension = (entry - e21) / atr;
-  }
-  if (extension !== null) {
-    const dirExtension = buy ? extension : -extension;
-    if (dirExtension > VIP_MAX_EMA21_EXTENSION_ATR) {
-      reasons.push(`preço esticado ${dirExtension.toFixed(1)}× ATR da EMA21 (> ${VIP_MAX_EMA21_EXTENSION_ATR.toFixed(1)}×) — entrada tardia, esperar pullback`);
-    }
-  }
-
-  const htf = signal.higherTimeframe;
-  if (!htf || htf.unavailable || !htf.trend || htf.trend === 'neutral') {
-    reasons.push('timeframe maior sem tendência a favor confirmada — modo qualidade retém');
-  } else if (htf && !htf.unavailable && htf.trend) {
-    if ((buy && htf.trend === 'bearish') || (sell && htf.trend === 'bullish')) {
-      const htfScore = num(htf.score);
-      const htfName = htf.timeframe || 'superior';
-      if (htfScore === null) {
-        reasons.push(`timeframe maior (${htfName}) contra a direção (força desconhecida — retido por precaução)`);
-      } else if (Math.abs(htfScore) >= VIP_HTF_STRONG_SCORE) {
-        reasons.push(`timeframe maior (${htfName}) contra forte (score ${htfScore}) — retido`);
-      } else if (conf === null || conf < VIP_HTF_WEAK_MIN_CONFIDENCE) {
-        reasons.push(`timeframe maior (${htfName}) contra fraco (score ${htfScore}) — só passa com confiança >= ${VIP_HTF_WEAK_MIN_CONFIDENCE}`);
-      }
-    }
-  }
-
-  // Checklist 5.0: >=3/6 a favor, <=2 contra. Sem checklist do
-  // motor não se inventa qualidade — retém por precaução.
-  let checklistSummary = signal.checklistSummary || null;
-  if (!checklistSummary && signal.checklist && typeof signal.checklist === 'object') {
-    const dirWord = buy ? 'bullish' : 'bearish';
-    const againstWord = buy ? 'bearish' : 'bullish';
-    const values = Object.values(signal.checklist);
-    checklistSummary = {
-      favorable: values.filter((x) => x === dirWord).length,
-      against: values.filter((x) => x === againstWord).length,
-      neutral: values.filter((x) => x === 'neutral').length,
-    };
-  }
-  const fav = num(checklistSummary?.favorable);
-  const againstCount = num(checklistSummary?.against);
-  if (fav === null || againstCount === null) {
-    reasons.push('checklist 5.0 em falta — VIP qualidade retém sem qualidade confirmada');
-  } else if (fav < VIP_MIN_CHECKLIST_FAVORABLE || againstCount > VIP_MAX_CHECKLIST_AGAINST) {
-    reasons.push(`checklist ${fav}/6 a favor e ${againstCount} contra — VIP qualidade exige >= ${VIP_MIN_CHECKLIST_FAVORABLE}/6 e <= ${VIP_MAX_CHECKLIST_AGAINST} contra`);
-  }
-
-  // Estrutura não contra, só de campos estruturados (nunca regex das
-  // razões, que já deu falso "estrutura contra").
-  const structureWord = signal.checklist?.structure || null;
-  const structureAgainst =
-    (buy && (structureWord === 'bearish' || ind.bos === 'bearish' ||
-             ind.choch === 'bearish' || /^Bearish\b/.test(String(ind.structure || '')))) ||
-    (sell && (structureWord === 'bullish' || ind.bos === 'bullish' ||
-              ind.choch === 'bullish' || /^Bullish\b/.test(String(ind.structure || ''))));
-  if (structureAgainst) reasons.push('estrutura contra a direção — VIP qualidade retém');
-
-  // Confluência 3/4: preço vs EMA50, MACD, RSI momentum, estrutura.
-  const e50 = num(ind.ema50);
-  const macdHist = num(ind.macdHist);
-  const breakoutQuality = ind.breakoutQuality || signal.breakout?.quality || null;
-  const breakoutDirection = ind.breakoutDirection || signal.breakout?.direction || null;
-  const strongBreakoutFavor =
-    (buy && breakoutQuality === 'strong' && breakoutDirection === 'bullish') ||
-    (sell && breakoutQuality === 'strong' && breakoutDirection === 'bearish');
-  const favorWord = buy ? 'bullish' : 'bearish';
-  const retestFavor = ind.retestDirection === favorWord;
-  const rejectionFavor = ind.rejectionDirection === favorWord;
-  const zoneFavor = ind.zoneFavor === favorWord;
-  const chartFavor = ind.chartPatternDirection === favorWord && ind.chartPatternConfirmed;
-  const baseFavor = ind.basePatternDirection === favorWord && ind.basePatternConfirmed;
-  const smcFavor = ind.smartMoneyStatus === 'confirmed' &&
-    ind.smartMoneyDirection === favorWord;
-  const zoneTrendlineFavor = Boolean(ind.zoneTrendlineConfirmed) &&
-    ind.zoneTrendlineDirection === favorWord;
-  const structureFavor = strongBreakoutFavor || retestFavor || rejectionFavor || chartFavor || baseFavor || smcFavor || zoneTrendlineFavor ||
-    zoneFavor || ind.breakoutValid === true ||
-    (buy && (structureWord === 'bullish' || ind.bos === 'bullish' ||
-             ind.choch === 'bullish' || /^Bullish\b/.test(String(ind.structure || '')) ||
-             /Estrutura bullish/.test(text))) ||
-    (sell && (structureWord === 'bearish' || ind.bos === 'bearish' ||
-              ind.choch === 'bearish' || /^Bearish\b/.test(String(ind.structure || '')) ||
-              /Estrutura bearish/.test(text)));
-  const confluence = [
-    entry !== null && e50 !== null ? (buy ? entry > e50 : entry < e50)
-      : /Preço acima da EMA 50/.test(text) ? buy
-      : /Preço abaixo da EMA 50/.test(text) ? sell : false,
-    macdHist !== null ? (buy ? macdHist > 0 : macdHist < 0)
-      : /MACD acima da linha de sinal/.test(text) ? buy
-      : /MACD abaixo da linha de sinal/.test(text) ? sell : false,
-    rsi !== null ? (buy ? rsi > 50 : rsi < 50) : false,
-    structureFavor,
-  ].filter(Boolean).length;
-  const greenFlags = greenFlagsFor(signal);
-  if (confluence < VIP_MIN_CONFLUENCE || !structureFavor) {
-    reasons.push(`confluência ${confluence}/4${structureFavor ? '' : ' sem estrutura a favor'} — modo qualidade exige >= ${VIP_MIN_CONFLUENCE}/4 E estrutura a favor`);
-  }
-  const emaTrendFavor = entry !== null && e50 !== null && (buy ? entry > e50 : entry < e50);
-  const macdFavor = macdHist !== null && (buy ? macdHist > 0 : macdHist < 0);
-  if (!emaTrendFavor || !macdFavor) {
-    reasons.push('tendência não alinhada (preço/EMA50 e MACD têm de estar a favor) — modo qualidade retém');
-  }
-
-  // Rompimento fraco na direção = NÃO entrar (esperar confirmação).
-  const weakBreakoutAgainstEntry =
-    (buy && breakoutQuality === 'weak' && breakoutDirection === 'bullish') ||
-    (sell && breakoutQuality === 'weak' && breakoutDirection === 'bearish');
-  if (weakBreakoutAgainstEntry) {
-    const why = (ind.breakoutReasons || signal.breakout?.reasons || []).join('; ');
-    reasons.push(`rompimento fraco ${buy ? 'para cima' : 'para baixo'} — não entrar${why ? `: ${why}` : ''}`);
-  }
-  // Padrão FORTE contra a direção veta (com contexto/confirmação do
-  // motor); padrão moderado/sem contexto não veta isolado. Sinais
-  // antigos sem patternStrength tratam engulfing/pin bar como fortes.
-  const pattern = ind.pattern || null;
-  const patternStrong = ind.patternStrength === 'strong' ||
-    (ind.patternStrength === undefined && pattern !== null && pattern !== 'doji');
-  if (patternStrong &&
-      ((buy && pattern?.startsWith('bearish')) || (sell && pattern?.startsWith('bullish')))) {
-    reasons.push(`padrão forte contra a direção (${pattern}) — retido`);
-  }
-  // Padrão gráfico CONFIRMADO contra a direção (quebra da neckline/
-  // linha no fecho) retém; em formação nunca conta — não antecipar.
-  if (ind.chartPatternConfirmed && ind.chartPatternDirection &&
-      ind.chartPatternDirection !== favorWord) {
-    reasons.push(`padrão gráfico confirmado contra a direção (${ind.chartPatternLabel || ind.chartPattern}) — retido`);
-  }
-  // Base de continuação confirmada por rompimento do pivot contra a
-  // direção retém; base em formação nunca conta.
-  if (ind.basePatternConfirmed && ind.basePatternDirection &&
-      ind.basePatternDirection !== favorWord) {
-    reasons.push(`base confirmada contra a direção (${ind.basePatternLabel || ind.basePattern}) — retido`);
-  }
-  // Smart Money CONFIRMADO contra (sweep -> BOS/CHoCH -> regresso a
-  // FVG/order block + confirmação) retém; a formar não veta.
-  if (ind.smartMoneyStatus === 'confirmed' && ind.smartMoneyDirection &&
-      ind.smartMoneyDirection !== favorWord) {
-    reasons.push(`Smart Money confirmado contra a direção (${ind.smartMoneyLabel || ind.smartMoneyDirection}) — retido`);
-  }
-  // Padrão zona+tendência CONFIRMADO contra (oferta/procura + linha +
-  // rejeição + Fibonacci) retém; em formação não veta nem abre.
-  if (ind.zoneTrendlineConfirmed && ind.zoneTrendlineDirection &&
-      ind.zoneTrendlineDirection !== favorWord) {
-    reasons.push(`padrão zona+tendência confirmado contra a direção (${ind.zoneTrendlineLabel || ind.zoneTrendlinePattern}) — retido`);
-  }
-  // Reteste confirmado ou rejeição S/R contra a direção: estrutura
-  // fresca contra a entrada — retém (simétrico compra/venda).
-  if (ind.retestDirection && ind.retestDirection !== favorWord) {
-    reasons.push(`pullback + reteste confirmado contra a direção (${ind.retestDirection}) — retido`);
-  }
-  if (ind.rejectionDirection && ind.rejectionDirection !== favorWord) {
-    reasons.push(`rejeição de ${buy ? 'resistência' : 'suporte'} com confirmação contra a direção — retido`);
-  }
-  // Doji de exaustão: indecisão com o preço já esticado na direção.
-  if (pattern === 'doji' && extension !== null &&
-      (buy ? extension : -extension) >= 1.5) {
-    reasons.push('doji de exaustão com preço esticado na direção — retido');
-  }
-
-  // Momento certo (candles/padrões das fotos): só entra com gatilho de
-  // vela fechada a favor — entryTrigger do motor, padrão a favor,
-  // rompimento forte, reteste/rejeição ou pullback confirmado. Padrão
-  // contra, mesmo moderado, retém: não comprar em vela de venda nem
-  // vender em vela de compra só porque o score está alto.
-  if (ind.patternDirection && ind.patternDirection !== favorWord) {
-    reasons.push(`padrão de vela contra a direção (${ind.pattern || ind.patternDirection}) — esperar confirmação`);
-  }
-  const candleTriggerFavor = Boolean(ind.entryTrigger) ||
-    ind.patternDirection === favorWord || strongBreakoutFavor ||
-    retestFavor || rejectionFavor || zoneTrendlineFavor || ind.pullbackConfirmed === favorWord ||
-    (ind.smartMoneyStatus === 'confirmed' && ind.smartMoneyDirection === favorWord);
-  if (!candleTriggerFavor) {
-    reasons.push('sem gatilho de vela fechada a favor — momento ainda não confirmado');
-  }
-
   if (signal.dataQuality && signal.dataQuality.ok === false) {
     reasons.push(`dados de mercado inválidos/desatualizados: ${(signal.dataQuality.issues || []).join('; ')}`);
   }
-  const room = buy ? num(ind.roomToResistanceAtr) : num(ind.roomToSupportAtr);
-  if (room !== null && room < 0.8) {
-    reasons.push(buy
-      ? `resistência colada (${room}× ATR) — pouco espaço para TP1`
-      : `suporte colado (${room}× ATR) — pouco espaço para TP1`);
+  // Só padrões das fotos + candles confirmados. Sem padrão confirmado
+  // a favor não abre (em formação não conta); padrão confirmado
+  // contra retém. Confiança, checklist, RSI, EMA/MACD, timeframe
+  // maior, preço esticado e nível colado já não bloqueiam.
+  const triggers = confirmedPatternTriggers(signal);
+  if (triggers.against.length) {
+    reasons.push(`padrão confirmado contra a direção (${triggers.against.join('; ')}) — retido`);
   }
-
-  return { ok: reasons.length === 0, reasons };
+  // Rompimento fraco na direção = padrão NÃO confirmado (foto: não
+  // entrar em quebra fraca); outro padrão confirmado a favor pode abrir.
+  const breakoutQuality = ind.breakoutQuality || signal.breakout?.quality || null;
+  const breakoutDirection = ind.breakoutDirection || signal.breakout?.direction || null;
+  const weakBreakoutFavor =
+    (buy && breakoutQuality === 'weak' && breakoutDirection === 'bullish') ||
+    (sell && breakoutQuality === 'weak' && breakoutDirection === 'bearish');
+  if (!triggers.favor.length) {
+    reasons.push(weakBreakoutFavor
+      ? 'rompimento fraco — padrão não confirmado, não entrar'
+      : 'sem padrão das fotos/candles confirmado a favor — à espera de confirmação');
+  }
+  return { ok: reasons.length === 0, reasons, triggers: triggers.favor };
 }
 
 // Exposição ativa local: nunca repetir a mesma operação ativa
@@ -534,8 +335,7 @@ export function assessGlobalExposure(signal, activeTrades = []) {
   return { ok: reasons.length === 0, reasons };
 }
 
-// Circuit breaker profissional: 2 SL completos recentes sobem a fasquia
-// (confiança >= 75); 3 SL seguidos fazem pausa de 4h; -3R no dia pausa
+// Circuit breaker: 3 SL seguidos fazem pausa de 4h; -3R no dia pausa
 // o resto do dia. Uma perda sozinha nunca bloqueia o dia.
 export function assessRiskCooldown(signal, recentClosed = [], at = new Date(), dayResultR = null) {
   const reasons = [];
@@ -551,11 +351,8 @@ export function assessRiskCooldown(signal, recentClosed = [], at = new Date(), d
   if (streak >= 3 && lastSl && now - Date.parse(lastSl.closed_at) < 4 * 3600e3) {
     reasons.push(`${streak} SL seguidos — pausa de risco de 4h`);
   }
-  const recentSls = closed.filter((t) => isFullSl(t) &&
-    now - Date.parse(t.closed_at) < 6 * 3600e3).length;
-  if (recentSls >= 2 && Number(signal?.confidenceScore) < 75) {
-    reasons.push(`${recentSls} SL nas últimas 6h — só sinais com confiança >= 75`);
-  }
+  // Sem filtro de qualidade: SL recentes já não sobem fasquia de
+  // confiança; só a pausa dura (3 SL seguidos / -3R no dia) fica.
   if (dayResultR !== null && Number.isFinite(Number(dayResultR)) && Number(dayResultR) <= -3) {
     reasons.push(`limite de risco do dia atingido (${Number(dayResultR).toFixed(1)}R) — pausa até amanhã`);
   }
@@ -563,20 +360,17 @@ export function assessRiskCooldown(signal, recentClosed = [], at = new Date(), d
 }
 
 // Reversão CONFIRMADA contra uma operação ativa: direção oposta tem de
-// passar no filtro de qualidade completo, confiança >=72 e trazer prova
+// trazer padrão confirmado oposto (sem filtro de qualidade) e prova
 // estrutural fresca (CHoCH, Smart Money confirmado, ou estrutura oposta
 // com vela/rompimento/rejeição forte). Um toque contra ou uma vela
 // isolada nunca fecha nem vira a operação. Sem promessa sem perdas.
-export const VIP_REVERSAL_MIN_CONFIDENCE = 72;
+export const VIP_REVERSAL_MIN_CONFIDENCE = 0; // sem filtro de qualidade
 export function assessConfirmedReversal(trade, signal) {
   const reasons = [];
   if (!trade || !signal || trade.asset !== signal.asset ||
       trade.timeframe !== signal.timeframe) reasons.push('ativo/timeframe diferente');
   if (!trade?.direction || !signal?.direction || trade.direction === signal.direction) {
     reasons.push('sem direção oposta');
-  }
-  if (Number(signal?.confidenceScore) < VIP_REVERSAL_MIN_CONFIDENCE) {
-    reasons.push(`confiança oposta ${signal?.confidenceScore ?? '—'} < ${VIP_REVERSAL_MIN_CONFIDENCE}`);
   }
   const moment = signal ? assessVipMoment(signal) : { ok:false, reasons:['sem sinal'] };
   if (!moment.ok) reasons.push(...moment.reasons);
@@ -596,7 +390,7 @@ export function formatReversalAlert(trade, signal) {
   return [
     `🔄 <b>Reversão confirmada</b> — ${tradeRef(trade)}`,
     `Fechar ${dirName(trade.direction)}. Nova tendência: <b>${dirName(signal.direction)}</b> · confiança ${esc(signal.confidenceScore)}/100.`,
-    'Contrário só abre se passar no filtro de qualidade. Sem garantia de resultado.',
+    'Contrário só abre com padrão confirmado. Sem garantia de resultado.',
     'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
   ].join('\n');
 }
@@ -765,7 +559,7 @@ export function formatWaitingAlert(trade, outcome, source = null) {
   return [
     `🏁 <b>Operação fechada</b> (${outcomeLabel(outcome)}) — ${tradeRef(trade)}`,
     outcome === 'REVERSAL'
-      ? '🔄 Tendência virou com confirmação. Contrário só abre se passar no filtro de qualidade.'
+      ? '🔄 Tendência virou com confirmação. Contrário só abre com padrão confirmado.'
       : '⏳ À espera do próximo sinal. O próximo sinal VIP sai quando estiver certo.',
     sourceWarningFor(source || trade.source) ? `⚠️ ${PAXG_SOURCE_WARNING}` : '',
     'BLACK DIAMOND VIP · NOT EVERYONE GETS ACCESS',
@@ -1304,11 +1098,11 @@ export function createTelegramVip(options = {}) {
         return { ok: false, skipped: 'unavailable', slot };
       }
 
-      // VIP qualidade: sinal que não passa fica retido SEM
+      // Sem padrão confirmado: sinal fica retido SEM
       // reclamar o horário — tenta outra vez dentro da janela de 55 min.
       const moment = assessVipMoment(signal);
       if (!moment.ok) {
-        log(`sinal VIP ${slot.time} ${slot.asset} ${slot.timeframe} retido (VIP qualidade): ${moment.reasons.join('; ')}.`);
+        log(`sinal VIP ${slot.time} ${slot.asset} ${slot.timeframe} retido (sem padrão confirmado): ${moment.reasons.join('; ')}.`);
         return { ok: true, skipped: 'not-right-moment', slot, reasons: moment.reasons };
       }
 
@@ -1428,7 +1222,7 @@ export function createTelegramVip(options = {}) {
 
   // De hora a hora, antes de tentar abrir: se uma operação ativa com
   // pelo menos 1h tiver reversão oposta CONFIRMADA, avisa e fecha.
-  // Só depois as tentativas normais avaliam o contrário no filtro.
+  // Só depois as tentativas normais avaliam o contrário pelo padrão.
   async function checkConfirmedReversals(at) {
     let closed = 0;
     const active = await q("SELECT * FROM telegram_vip_trades WHERE status='ACTIVE' ORDER BY created_at")
@@ -1443,7 +1237,7 @@ export function createTelegramVip(options = {}) {
       await claimAndSend(trade, 'reversal_notified', formatReversalAlert(trade, signal));
       await closeTrade(trade, 'REVERSAL', Number(signal.entry), { observedPrice: Number(signal.entry) });
       closed++;
-      log(`reversão confirmada: ${trade.asset} ${trade.timeframe} ${trade.direction} fechada; contrário só se passar no filtro.`);
+      log(`reversão confirmada: ${trade.asset} ${trade.timeframe} ${trade.direction} fechada; contrário só com padrão confirmado.`);
     }
     return closed;
   }

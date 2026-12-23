@@ -77,13 +77,13 @@ test('plano operacional: tese, gatilho, invalidação, posição só com capital
   assert.ok(comCapital.cancelIf.length >= 4);
 });
 
-test('plano: sem gatilho/confiança baixa/blackout/PAXG recomenda não operar', () => {
+test('plano: sem padrão confirmado/blackout/PAXG recomenda não operar', () => {
   const fraco = sig('XAUUSD', '30m', { confidenceScore: 55,
     indicators: { ...sig('XAUUSD', '30m').indicators, entryTrigger: null },
     sourceWarning: 'fonte PAXG: níveis podem diferir ~20–25' });
   const p = buildOperationalPlan(fraco, { calendar, now: Date.parse('2026-12-22T19:45:00Z') });
   assert.match(p.recommendation, /Não operar agora/);
-  assert.ok(p.blockers.length >= 4);
+  assert.ok(p.blockers.length >= 3);
   assert.equal(buildOperationalPlan({ asset: 'BTCUSD', unavailable: true }).available, false);
   assert.equal(buildOperationalPlan(sig('EURUSD', '1h')).available, false, 'fora do âmbito');
 });
@@ -102,11 +102,12 @@ test('server/UI: /api/radar e /api/plan ligados, secção no site', () => {
 test('radar: score fechado 0-100 e bloqueados excluídos do top', () => {
   const forte = sig('XAUUSD', '4h', { confidenceScore: 95 });
   assert.ok(relevanceScore(forte) <= 100);
-  const fraco = sig('BTCUSD', '30m', { confidenceScore: 55 });
+  const fraco = sig('BTCUSD', '30m', { confidenceScore: 55,
+    indicators: { ...sig('BTCUSD', '30m').indicators, entryTrigger: null } });
   const r = buildRadar([forte, fraco], news, calendar, NOW);
   assert.deepEqual(r.top.map(x => x.asset), ['XAUUSD']);
   assert.equal(r.excluded.length, 1);
-  assert.match(r.excluded[0].blockers.join(' '), /confiança 55/);
+  assert.match(r.excluded[0].blockers.join(' '), /sem padrão/);
   assert.equal(JSON.stringify(r).includes('"stopLoss"'), false);
 });
 

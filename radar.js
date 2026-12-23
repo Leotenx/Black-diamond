@@ -5,6 +5,8 @@
 // fonte em baixo = campo indisponível/null, nunca preenchido a olho.
 // Confidence continua a ser pontuação técnica, não probabilidade.
 
+import { confirmedPatternTriggers } from './indicators.js';
+
 const ASSETS = ['XAUUSD', 'BTCUSD'];
 const label = (a) => a === 'XAUUSD' ? 'XAU/USD (Ouro)' : 'BTC/USD';
 const num = (v) => Number.isFinite(Number(v)) ? Number(v) : null;
@@ -49,10 +51,13 @@ export function setupBlockers(s, calendar, now = Date.now()) {
   const against = s.checklistSummary?.against ?? 0;
   const ev = nextEvent(calendar, now);
   const blockers = [];
-  if (s.confidenceScore < 68) blockers.push(`confiança ${s.confidenceScore} abaixo do mínimo 68`);
-  if (fav < 3) blockers.push(`checklist só ${fav}/6 a favor (mínimo 3/6)`);
-  if (against > 2) blockers.push(`checklist ${against} contra (máximo 2)`);
-  if (!ind.entryTrigger) blockers.push('sem gatilho de entrada confirmado');
+  // Sem filtro de qualidade: só padrão das fotos/candles confirmado
+  // conta; confiança/checklist são só informação no radar.
+  const triggers = confirmedPatternTriggers(s);
+  if (triggers.against.length)
+    blockers.push(`padrão confirmado contra (${triggers.against.join('; ')})`);
+  if (!triggers.favor.length)
+    blockers.push('sem padrão das fotos/candles confirmado a favor');
   if (ev && Math.abs(Date.parse(ev.at) - now) <= 30 * 60e3)
     blockers.push(`blackout de notícia USD: ${ev.title}`);
   if (s.sourceWarning) blockers.push('fonte com desvio face à corretora');
@@ -89,7 +94,7 @@ export function buildRadar(signals, news, calendar, now = Date.now()) {
         structuralLevel: ind.structuralLevel ?? null,
         entryTrigger: ind.entryTrigger ?? null,
       },
-      // Radar é público: nunca expor Entry/SL/TP bloqueados. A
+      // Radar só VIP pago: nunca expor Entry/SL/TP bloqueados. A
       // invalidação exata só aparece depois de desbloquear o sinal.
       invalidation: 'Invalidação exata e SL só depois de desbloquear o sinal; vigiar suporte/resistência e perda do gatilho.',
       blockers: setupBlockers(s, calendar, now),
@@ -254,7 +259,7 @@ export function buildOperationalPlan(signal, options = {}) {
     cancelIf: [
       'Preço fechar além do nível de invalidação/SL antes da entrada',
       'Blackout de notícia USD de alto impacto (±30 min) ou evento iminente sem plano para a volatilidade',
-      'Checklist virar contra ou gatilho deixar de estar confirmado na vela fechada seguinte',
+      'Padrão confirmado virar contra ou deixar de estar confirmado na vela fechada seguinte',
       'Dados desatualizados/fonte em baixo, ou fonte PAXG com desvio face à corretora',
       'Spread/slippage da corretora comerem parte relevante do risco planeado',
     ],

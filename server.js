@@ -107,11 +107,10 @@ async function signals(){
 // Canal VIP privado Telegram: convite único ao aceitar VIP + até 15 sinais
 // VIP/dia no total automáticos (de hora a hora 24h Europe/Lisbon: BTC
 // 24h, ouro 08:00–22:00 dias úteis), só nos
-// VIP qualidade (telegram-vip.js: dois ativos/janela diurna,
-// máx. 2 abertas, confiança >=68, checklist
-// >=3/6, confluência 3/4 E estrutura a favor, tendência EMA50/MACD e timeframe maior alinhados, gatilho de vela fechada, estrutura não contra e
-// travas de segurança — RSI extremo, preço esticado, nível colado,
-// timeframe maior contra, blackout e dados válidos). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
+// padrão confirmado (telegram-vip.js: dois ativos/janela diurna,
+// máx. 2 abertas/1 por ativo, SEM filtro de qualidade — abre só com
+// padrão das fotos/candles confirmado a favor e nenhum contra;
+// blackout USD e dados válidos mantêm-se). Só com TELEGRAM_BOT_TOKEN + TELEGRAM_VIP_CHANNEL_ID
 // no Render; sem eles fica desligado sem partir o site. O público continua
 // só com FREE (copiador). getSignal usa o mesmo motor/fontes reais do site:
 // se a fonte falhar, lança e nada é publicado (nunca sinal inventado).
@@ -121,7 +120,7 @@ async function vipSignal(asset,tf){
  const signal={...analyze(asset,tf,cs,{now}),source,sourceClass,sourceWarning,candles:cs.slice(-80)};
  // Confirmação top-down com dados reais: 30m/1h olham para o 4h, o 4h
  // para o diário. Se o timeframe maior falhar, fica marcado indisponível
- // e o filtro não inventa tendência — decide só com o timeframe do sinal.
+ // e nada inventa tendência — HTF é só informação, já não bloqueia.
  const htf=higherTimeframeFor(tf);
  if(htf){
   try{

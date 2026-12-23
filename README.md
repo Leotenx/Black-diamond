@@ -1,6 +1,6 @@
 # 💎 BLACK DIAMOND 5.0 — NOT EVERYONE GETS ACCESS
 
-Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (entrada única: 1. mensagem a @leotenx no Telegram, 2. enviar 160 € conforme as instruções dele, 3. acesso VIP após confirmação), VIP qualidade (tentativas nos dois ativos nas janelas diurnas; poucas operações de qualidade (máx. 2 abertas, 1 por ativo); até 15 sinais/dia é teto, não promessa, sem garantia de quantidade, TP3 nem de lucro) (BTC 24h; ouro 08:00–22:00 em dias úteis; timeframes 30m, 1h e 4h (sem 15m)).
+Plataforma de sinais XAU/USD e BTC/USD. FREE: 2 sinais/dia. VIP vitalício: 160 € (entrada única: 1. mensagem a @leotenx no Telegram, 2. enviar 160 € conforme as instruções dele, 3. acesso VIP após confirmação), VIP por padrão confirmado (sem filtro de qualidade) (tentativas nos dois ativos nas janelas diurnas; operações por padrão confirmado (máx. 2 abertas, 1 por ativo); até 15 sinais/dia é teto, não promessa, sem garantia de quantidade, TP3 nem de lucro) (BTC 24h; ouro 08:00–22:00 em dias úteis; timeframes 30m, 1h e 4h (sem 15m)).
 Suporte Telegram: @leotenx · Telegram FREE: https://t.me/Tenxinvestpublic
 
 ## Stack (e porquê)
@@ -98,8 +98,8 @@ privado) no Render, o `telegram-vip.js`:
   08:00–22:00 em dias úteis** com o mercado aberto; com o ouro
   fechado só tenta BTC), gerados
   pelo mesmo motor/fontes reais do site, com Entry/SL/TP1-TP3/razões e
-  aviso de risco, **VIP qualidade**: tentativas nos dois ativos nas janelas
-  diurnas e poucas operações de qualidade (máx. 2 abertas, 1 por ativo)
+  aviso de risco, **VIP por padrão confirmado (sem filtro de qualidade)**: tentativas nos dois ativos nas janelas
+  diurnas e operações por padrão confirmado (máx. 2 abertas, 1 por ativo)
   (até 15/dia é teto, não promessa; sem garantia de TP3 nem de lucro).
   Só abre com confiança ≥ 68 coerente com o score, |score| ≥ 18,
   checklist 5.0 pelo menos 4/6 a favor e no máximo 1 contra,
@@ -145,6 +145,10 @@ privado) no Render, o `telegram-vip.js`:
   janela visível (sem impulso, nenhum nível inventado), linhas
   TP1/TP2 com preços, momento da entrada e legenda com
   o resultado e aviso de risco — para explicar de onde veio o resultado.
+  Foto limpa (23/12): velas por cima de tudo, zonas/faixas quase
+  transparentes atrás, sem caixa Entry Long/Short no meio nem caixas de
+  texto sobre o gráfico — rótulos pequenos nas bordas e preços só na
+  margem direita.
   A foto do fecho leva uma seta bem visível a dizer **COMPLETO**, a apontar
   para o ponto de fecho real. Depois dela sai sempre a imagem final
   **OPERAÇÃO ENCERRADA** (preto/roxo/dourado) a explicar se ganhámos ou
@@ -306,7 +310,7 @@ volume, níveis e estrutura.
   pode atrasar horários; notícias RSS não são feed institucional em
   tempo real; sem order flow, spread real da corretora, execução
   broker/slippage nem backtest longo validado. Mais indicadores não
-  garantem acertos nem lucro. Esperado no VIP qualidade: tentativas nos dois ativos de dia
+  garantem acertos nem lucro. Esperado no VIP por padrão confirmado (sem filtro de qualidade): tentativas nos dois ativos de dia
   e até 10 a decorrer quando o mercado der
   (até 15/dia é teto), sem garantia de quantidade, TP3 nem resultado.
 
@@ -365,8 +369,8 @@ frequência de aberturas nem executa ordens.
 - **Padrão zona+tendência (23/12/2026):** oferta/procura + linha de
   tendência + rejeição na vela fechada + espaço até à extensão
   Fibonacci 1.272, tudo real, conta como gatilho/estrutura confirmado
-  e pode abrir — mas só dentro do filtro de qualidade completo
-  (confiança ≥68, checklist, tendência/HTF, RSI, espaço, exposição,
+  e pode abrir — e abre só pelo padrão confirmado
+  (confiança/checklist/RSI/HTF/espaço são só informação; exposição,
   blackout). Em formação não abre; confirmado contra retém. Também
   AB=CD harmónico (só com reversão confirmada a partir de D), 3 vales
   (fundo triplo, só com quebra da neckline), quebra de resistência
@@ -383,7 +387,7 @@ frequência de aberturas nem executa ordens.
   acima da Resistance line; toque/pavio é só formação e não abre.
   Target distance = altura inicial do triângulo, com seta vertical até
   ao objetivo medido (resistência + altura), só referência de espaço —
-  TP continua 1:1/1:2/1:3 e o filtro de qualidade não baixa.
+  TP continua 1:1/1:2/1:3 e sem filtro de qualidade a bloquear.
 - **Resultados da semana:** no Admin, semana segunda–domingo
   (Europe/Lisbon) só das operações fechadas guardadas no journal VIP
   (ganhámos/perdemos/breakeven e total em R). Sem operações registadas

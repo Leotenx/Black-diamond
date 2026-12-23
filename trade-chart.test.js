@@ -203,7 +203,7 @@ test('etiquetas BUY/SELL só de momentos reais do journal, sem repaint', async (
   assert.ok(!own.equals(without));
 });
 
-test('foto estilo referência: oferta/procura, tendência, Entry Short, StopLoss, Target, Fibonacci só real', () => {
+test('foto limpa estilo referência: oferta/procura, tendência, Entry Short sem caixa, StopLoss, Target, Fibonacci só real', () => {
   const cs = Array.from({ length: 64 }, (_, i) => {
     const c = 3660 - i * 0.6 + Math.sin(i / 2) * 3;
     return { t: Date.UTC(2026, 11, 16, 8, 0) + i * 900000,
@@ -231,9 +231,17 @@ test('foto estilo referência: oferta/procura, tendência, Entry Short, StopLoss
   assert.ok(a.liquidityLine && Number.isFinite(a.liquidityLine.level),
             'liquidity line de swing/equal real');
   assert.ok(hasColor(img, [250, 204, 21]), 'liquidity line amarela na foto');
-  // Caixa Entry Short rosa como na referência (alpha sobre painel).
-  assert.ok((() => { for (let i = 0; i < img.px.length; i += 3) { const r = img.px[i], g = img.px[i+1], b = img.px[i+2]; if (r > 110 && g > 40 && g < 110 && b > 90) return true; } return false; })(),
-            'caixa Entry Short rosa');
+  // Foto limpa: Entry Short é só linha + preço na margem (rosa), sem
+  // caixa grande sobre as velas — poucos píxeis rosa, não uma faixa.
+  assert.ok(hasColor(img, [244, 114, 182]), 'linha/etiqueta Entry Short rosa');
+  const pink = (() => { let n = 0; for (let i = 0; i < img.px.length; i += 3) {
+    if (img.px[i] === 244 && img.px[i+1] === 114 && img.px[i+2] === 182) n++; } return n; })();
+  assert.ok(pink < 6000, `sem caixa Entry Short a tapar velas (${pink} px rosa)`);
+  // Velas bem visíveis: muitos píxeis verdes/vermelhos das velas reais.
+  const candlePx = (() => { let n = 0; for (let i = 0; i < img.px.length; i += 3) {
+    const r = img.px[i], g = img.px[i+1], b = img.px[i+2];
+    if ((r === 22 && g === 199 && b === 132) || (r === 234 && g === 57 && b === 67)) n++; } return n; })();
+  assert.ok(candlePx > 8000, `velas visíveis por cima das zonas (${candlePx} px)`);
   // Sem impulso/base reais: nada inventado.
   const flat = Array.from({ length: 40 }, (_, i) => ({
     t: Date.UTC(2026, 11, 16) + i * 900000, o: 100, h: 101, l: 99, c: 100,
