@@ -1,27 +1,90 @@
 <!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BLACK DIAMOND 5.0 — NOT EVERYONE GETS ACCESS</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/logo.jpg">
 <style>
-*{box-sizing:border-box}body{margin:0;background:#050505;color:#f5f0e1;font-family:Georgia,'Times New Roman',serif}
-a{color:#d4af37}header{position:sticky;top:0;background:rgba(5,5,5,.92);border-bottom:1px solid #6b5518;padding:10px 18px;display:flex;gap:14px;align-items:center;z-index:5}
-header img{width:46px;height:46px;object-fit:cover;border-radius:50%;border:1px solid #d4af37}
-.brand{letter-spacing:3px;font-weight:bold}.brand small{display:block;color:#d4af37;letter-spacing:2px;font-size:10px}
-nav{margin-left:auto;display:flex;gap:12px;flex-wrap:wrap;font-size:14px;justify-content:flex-end}h2[id],section[id]{scroll-margin-top:118px}@media(max-width:640px){header{align-items:flex-start;flex-wrap:wrap}nav{margin-left:0;justify-content:flex-start}h2[id],section[id]{scroll-margin-top:168px}.grid{grid-template-columns:1fr}table{display:block;overflow-x:auto}}button{background:linear-gradient(135deg,#8a6d1f,#d4af37,#8a6d1f);color:#000;border:0;padding:10px 18px;border-radius:8px;font-weight:bold;cursor:pointer}
-button.ghost{background:transparent;color:#d4af37;border:1px solid #d4af37}.wrap{max-width:1100px;margin:auto;padding:24px 16px}
-.hero{text-align:center;padding:50px 10px}.hero img{width:210px;height:210px;object-fit:cover;border-radius:50%;box-shadow:0 0 70px rgba(212,175,55,.45)}
-h1{font-size:clamp(38px,8vw,76px);letter-spacing:6px;margin:14px 0 4px}.slogan{color:#d4af37;letter-spacing:5px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px}
-.card{background:linear-gradient(160deg,#141005,#0a0a0a);border:1px solid #6b5518;border-radius:14px;padding:18px}
-.buy{color:#37d67a}.sell{color:#ff5252}.muted{color:#b8ad8f;font-size:14px}input{width:100%;padding:11px;margin:6px 0;background:#111;border:1px solid #6b5518;color:#fff;border-radius:8px}
-canvas{width:100%;height:150px;background:#000;border-radius:8px}table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid #333;padding:7px;text-align:left}
-.hidden{display:none}.tag{display:inline-block;border:1px solid #d4af37;color:#d4af37;border-radius:20px;padding:1px 9px;font-size:12px;margin-right:5px}.news-item{border-bottom:1px solid #333;padding:12px 0}.news-item h3{margin:4px 0}footer{border-top:1px solid #6b5518;padding:24px;text-align:center;color:#b8ad8f;font-size:13px}.learn details{border-bottom:1px solid #333;padding:12px 0}.learn summary{cursor:pointer;color:#d4af37;font-size:19px;font-weight:bold}.learn li{margin:7px 0}.learn .warn{border:1px solid #ff5252;border-radius:10px;padding:12px}.learn .ok{border:1px solid #37d67a;border-radius:10px;padding:12px}.learn figure{margin:14px 0}.learn figure{max-width:100%;overflow:hidden}.learn figure svg{width:100%;max-width:100%;height:auto;display:block;background:#0d0d0d;border:1px solid #6b5518;border-radius:10px}.learn figcaption{color:#b8ad8f;font-size:13px;margin-top:6px}.learn .scrollx{overflow-x:auto}.learn .scrollx table{min-width:520px}.learn .formula{border:1px solid #d4af37;border-radius:10px;padding:12px;font-size:16px}.learn .stepnum{display:inline-block;background:#d4af37;color:#000;border-radius:50%;width:22px;height:22px;line-height:22px;text-align:center;font-weight:bold;font-size:13px;margin-right:6px}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#070708;color:#f7f5ef;font-family:Inter,system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(720px 420px at 50% -80px,rgba(124,58,237,.28),transparent 65%),radial-gradient(560px 380px at 88% 8%,rgba(212,175,55,.14),transparent 60%)}
+a{color:#e8c96a;text-decoration:none}a:hover{text-decoration:underline}
+header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:14px 22px;background:rgba(10,10,12,.78);backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.08)}
+header img{width:42px;height:42px;object-fit:cover;border-radius:14px;border:1px solid rgba(212,175,55,.55)}
+.brand{font-weight:800;letter-spacing:.14em;font-size:15px;line-height:1.15}.brand small{display:block;color:#c9a94e;letter-spacing:.32em;font-size:9px;font-weight:600;margin-top:3px}
+nav{margin-left:auto;display:flex;align-items:center;gap:20px;font-size:14px;font-weight:600}nav a{color:#e9e6dc}nav a:hover{color:#fff;text-decoration:none}
+#who{color:#a8a29a;font-size:13px;font-weight:500}
+button{background:#f7f5ef;color:#0a0a0a;border:0;padding:11px 22px;border-radius:999px;font-weight:700;font-size:14px;cursor:pointer;transition:transform .15s,box-shadow .15s,background .15s}
+button:hover{transform:translateY(-1px);box-shadow:0 8px 24px rgba(212,175,55,.22)}
+button.ghost{background:rgba(255,255,255,.04);color:#f7f5ef;border:1px solid rgba(255,255,255,.22)}
+button.ghost:hover{border-color:rgba(255,255,255,.45);box-shadow:none}
+button.gold{background:linear-gradient(135deg,#8a6d1f,#e8c96a,#b8912f);color:#140f00}
+#menuBtn{display:none;padding:10px 14px}
+.wrap{max-width:1120px;margin:auto;padding:8px 18px 40px;position:relative}
+.hero{text-align:center;padding:72px 16px 56px}
+.hero .pill{display:inline-block;padding:7px 16px;border:1px solid rgba(212,175,55,.45);border-radius:999px;color:#e8c96a;font-size:12px;font-weight:700;letter-spacing:.28em;background:rgba(212,175,55,.06)}
+.hero img{width:132px;height:132px;object-fit:cover;border-radius:36px;margin:26px auto 6px;display:block;box-shadow:0 24px 70px rgba(124,58,237,.35),0 0 0 1px rgba(212,175,55,.35)}
+h1{font-size:clamp(40px,8vw,78px);line-height:1.04;letter-spacing:-.02em;margin:18px 0 10px;font-weight:850}
+h1 .grad{background:linear-gradient(92deg,#f3d98b,#d4af37 45%,#a78bfa);-webkit-background-clip:text;background-clip:text;color:transparent}
+.slogan{color:#c9a94e;letter-spacing:.42em;font-size:13px;font-weight:700}
+.hero p.sub{color:#b8b3a7;font-size:clamp(16px,2.4vw,19px);max-width:640px;margin:18px auto 28px;line-height:1.55}
+.hero .cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}.hero .cta button{padding:14px 30px;font-size:15px}
+h2{font-size:clamp(24px,4vw,34px);letter-spacing:-.01em;margin:52px 0 10px}h2[id],section[id]{scroll-margin-top:96px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;margin-top:18px}
+.card{background:linear-gradient(165deg,rgba(255,255,255,.055),rgba(255,255,255,.018));border:1px solid rgba(255,255,255,.1);border-radius:28px;padding:24px;box-shadow:0 18px 44px rgba(0,0,0,.35)}
+.card h3{margin-top:0}
+.buy{color:#3ddc84}.sell{color:#ff5c5c}.muted{color:#a8a29a;font-size:14px;line-height:1.6}
+input{width:100%;padding:13px 16px;margin:7px 0;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.14);color:#fff;border-radius:16px;font-size:15px}
+input:focus{outline:2px solid rgba(212,175,55,.6);border-color:transparent}
+canvas{width:100%;height:150px;background:#0a0a0c;border:1px solid rgba(255,255,255,.07);border-radius:18px}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid rgba(255,255,255,.09);padding:9px 7px;text-align:left}
+.hidden{display:none!important}
+.tag{display:inline-block;border:1px solid rgba(212,175,55,.55);color:#e8c96a;border-radius:999px;padding:2px 11px;font-size:12px;margin-right:5px;font-weight:600}
+.news-item{border-bottom:1px solid rgba(255,255,255,.09);padding:14px 0}.news-item h3{margin:4px 0}
+footer{border-top:1px solid rgba(255,255,255,.09);padding:28px;text-align:center;color:#a8a29a;font-size:13px}
+.learn details{border-bottom:1px solid rgba(255,255,255,.09);padding:14px 0}.learn summary{cursor:pointer;color:#e8c96a;font-size:18px;font-weight:700}.learn li{margin:7px 0;line-height:1.55}.learn p{line-height:1.6}
+.learn .warn{border:1px solid rgba(255,92,92,.55);border-radius:18px;padding:14px}.learn .ok{border:1px solid rgba(61,220,132,.55);border-radius:18px;padding:14px}
+.learn figure{margin:14px 0;max-width:100%;overflow:hidden}.learn figure svg{width:100%;max-width:100%;height:auto;display:block;background:#0d0d10;border:1px solid rgba(255,255,255,.1);border-radius:20px}.learn figcaption{color:#a8a29a;font-size:13px;margin-top:6px}
+.learn .scrollx{overflow-x:auto}.learn .scrollx table{min-width:520px}.learn .formula{border:1px solid rgba(212,175,55,.55);border-radius:18px;padding:14px;font-size:16px}
+.learn .stepnum{display:inline-block;background:#e8c96a;color:#140f00;border-radius:50%;width:22px;height:22px;line-height:22px;text-align:center;font-weight:800;font-size:13px;margin-right:6px}
+@media(max-width:760px){
+ header{padding:12px 16px;flex-wrap:wrap}
+ #menuBtn{display:inline-block;margin-left:auto}
+ nav{display:none;width:100%;margin-left:0;flex-direction:column;align-items:stretch;gap:4px;padding:10px 0 6px}
+ nav.open{display:flex}
+ nav a{padding:11px 14px;border-radius:14px;background:rgba(255,255,255,.04)}
+ nav button{width:100%;padding:13px}
+ h2[id],section[id]{scroll-margin-top:84px}
+ .grid{grid-template-columns:1fr}
+ .hero{padding:48px 6px 40px}.hero img{width:108px;height:108px;border-radius:30px}
+ .card{border-radius:24px;padding:20px}
+ table{display:block;overflow-x:auto}
+}
+
+/* HUD / dashboard futurista — desenho próprio BLACK DIAMOND */
+body{background-image:linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px);background-size:44px 44px}
+.card{position:relative;border-color:rgba(167,139,250,.28);background:linear-gradient(165deg,rgba(124,58,237,.10),rgba(255,255,255,.02) 42%,rgba(212,175,55,.05))}
+.card::before,.card::after{content:"";position:absolute;width:22px;height:22px;pointer-events:none}
+.card::before{top:10px;left:10px;border-top:2px solid rgba(232,201,106,.85);border-left:2px solid rgba(232,201,106,.85);border-top-left-radius:14px}
+.card::after{bottom:10px;right:10px;border-bottom:2px solid rgba(167,139,250,.85);border-right:2px solid rgba(167,139,250,.85);border-bottom-right-radius:14px}
+h2{position:relative;padding-left:18px}
+h2::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:4px;border-radius:4px;background:linear-gradient(180deg,#e8c96a,#7c3aed);box-shadow:0 0 14px rgba(167,139,250,.65)}
+.tag{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.06em;background:rgba(124,58,237,.14)}
+.hero .pill{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;box-shadow:0 0 22px rgba(212,175,55,.18) inset}
+.hero img{box-shadow:0 24px 70px rgba(124,58,237,.4),0 0 0 1px rgba(212,175,55,.45),0 0 44px rgba(212,175,55,.22)}
+canvas{box-shadow:inset 0 0 0 1px rgba(167,139,250,.18),0 0 24px rgba(124,58,237,.12)}
+input{background:rgba(10,10,18,.72)}
+button.gold{box-shadow:0 10px 30px rgba(212,175,55,.28)}
+header{box-shadow:0 10px 34px rgba(0,0,0,.4)}
+@media(max-width:760px){body{background-size:32px 32px}.card::before,.card::after{width:16px;height:16px}h2{padding-left:14px}}
+
+#bgChart{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:.5}
+.wrap,footer{position:relative;z-index:1}
+@media(prefers-reduced-motion:reduce){#bgChart{display:none}}
 </style></head><body>
-<header><img src="/logo.jpg" alt="BLACK DIAMOND"><div class="brand">BLACK DIAMOND 5.0<small>NOT EVERYONE GETS ACCESS</small></div>
-<nav><a href="#sinais">Sinais</a><a href="#radar">Radar</a><a href="#aprendizagem">Aprendizagem</a><a href="#noticias">Notícias</a><a href="#planos">Planos</a><a href="#legal">Legal</a><a id="adminLink" href="#admin" class="hidden" onclick="show('admin');loadAdmin();return false">👑 Admin</a><span id="who"></span>
-<button class="ghost" onclick="show('auth')">Login / Registar</button><button class="ghost hidden" id="logoutBtn" onclick="logout()">Sair</button></nav></header>
+<header><img src="/logo.jpg" alt="BLACK DIAMOND"><div class="brand">BLACK DIAMOND<small>NOT EVERYONE GETS ACCESS</small></div>
+<button id="menuBtn" class="ghost" aria-label="Menu" onclick="document.getElementById('mainNav').classList.toggle('open')">☰</button>
+<nav id="mainNav"><a href="#sinais">Sinais</a><a href="#radar">Radar</a><a href="#aprendizagem">Aprendizagem</a><a href="#noticias">Notícias</a><a href="#planos">Planos</a><a id="adminLink" href="#admin" class="hidden" onclick="show('admin');loadAdmin();return false">👑 Admin</a><span id="who"></span>
+<button class="ghost" onclick="show('auth')">Entrar</button><button onclick="show('auth')">Começar</button><button class="ghost hidden" id="logoutBtn" onclick="logout()">Sair</button></nav></header>
 <div class="wrap">
-<section class="hero"><img src="/logo.jpg" alt="Diamante dourado"><h1>BLACK DIAMOND 5.0</h1><p class="slogan">NOT EVERYONE GETS ACCESS</p>
-<p>Advanced market intelligence. Professional trading analysis. Exclusive trading opportunities.</p>
-<p><button onclick="show('auth')">JOIN FREE</button> <button class="ghost" onclick="document.getElementById('planos').scrollIntoView()">EXPLORE VIP</button></p>
+<section class="hero"><span class="pill">BLACK DIAMOND 5.0</span><img src="/logo.jpg" alt="Diamante dourado"><h1>Inteligência de mercado,<br><span class="grad">sem ruído.</span></h1><p class="slogan">NOT EVERYONE GETS ACCESS</p>
+<p class="sub">Análise profissional de XAU/USD e BTC/USD em 30m, 1h e 4h — radar, briefing macro, plano operacional e aprendizagem, com verdade no journal: só conta o que tocou mesmo.</p>
+<p class="cta"><button class="gold" onclick="show('auth')">Começar grátis</button> <button class="ghost" onclick="document.getElementById('planos').scrollIntoView()">Explorar VIP</button></p>
 <p class="muted" id="status">A carregar mercado…</p></section>
 
 <section id="auth" class="card hidden"><h2>Entrar / Criar conta</h2>
@@ -111,7 +174,7 @@ Suporte: <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx<
 <div class="card" id="newsBox" style="margin-top:16px">A carregar notícias…</div>
 
 <h2 id="planos">Planos</h2><div class="grid">
-<div class="card"><h3>FREE</h3><p>2 sinais por dia<br>Dashboard + mercados XAU/USD e BTC/USD<br>Telegram FREE</p><button onclick="show('auth')">JOIN FREE</button></div>
+<div class="card"><h3>FREE</h3><p>2 sinais por dia<br>Dashboard + mercados XAU/USD e BTC/USD<br>Telegram FREE</p><button onclick="show('auth')">Começar grátis</button></div>
 <div class="card"><h3>💎 VIP VITALÍCIO — 160 €</h3><p>Pagamento único. VIP entrada cedo, para sempre: tentativas nos dois ativos nas janelas diurnas e até 10 operações a decorrer quando o mercado der. Até 15 trades por dia é teto, não promessa, sem garantia de TP3 nem de lucro. BTC decorre 24h; ouro 08:00–22:00 em dias úteis. Operações 30m, 1h e 4h.<br>
 1. Envia <b>160 €</b> na Revolut para <b>@leomonde</b><br>2. Fala com <a href="https://t.me/leotenx">@leotenx</a> no Telegram<br>
 3. O VIP ativa após confirmação manual do pagamento.</p><button onclick="vipRequest()">Pedir ativação VIP</button><p id="vipMsg"></p></div></div>
@@ -278,4 +341,17 @@ async function loadPlan(){const parts=$('planSignal').value.split(' · ');
 
 refreshMe();loadMarket().then(loadRadar);loadNews();setInterval(loadMarket,120000);setInterval(loadNews,300000);setInterval(loadRadar,300000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
-</script></body></html>
+</script><canvas id="bgChart" aria-hidden="true"></canvas>
+<script>
+(function(){var c=document.getElementById('bgChart');if(!c||matchMedia('(prefers-reduced-motion: reduce)').matches)return;var x=c.getContext('2d'),pts=[],n=90,v=.5,t=0;
+function size(){c.width=innerWidth;c.height=innerHeight}size();addEventListener('resize',size);
+for(var i=0;i<n;i++){v+=(Math.random()-.48)*.06;v=Math.max(.12,Math.min(.88,v));pts.push(v)}
+function draw(){if(document.hidden){requestAnimationFrame(draw);return}t++;
+ if(t%3===0){v+=(Math.random()-.485)*.055;v=Math.max(.12,Math.min(.88,v));pts.push(v);pts.shift()}
+ x.clearRect(0,0,c.width,c.height);
+ function line(off,col,w){x.beginPath();for(var i=0;i<n;i++){var px=i/(n-1)*c.width,py=c.height*(1-pts[i])*.82+c.height*.08+off;i?x.lineTo(px,py):x.moveTo(px,py)}x.strokeStyle=col;x.lineWidth=w;x.stroke()}
+ line(26,'rgba(124,58,237,.10)',10);line(0,'rgba(212,175,55,.16)',2);line(26,'rgba(167,139,250,.13)',1.5);
+ var lx=c.width-2,ly=c.height*(1-pts[n-1])*.82+c.height*.08;x.beginPath();x.arc(lx-3,ly,3.5,0,7);x.fillStyle='rgba(232,201,106,.75)';x.fill();
+ requestAnimationFrame(draw)}draw()})();
+</script>
+</body></html>

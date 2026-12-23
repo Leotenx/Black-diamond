@@ -100,8 +100,8 @@ test('gate real: básica grátis no HTML, avançada só VIP autenticado no servi
 });
 
 test('live fixes: anchor header, diagrama móvel e etiquetas anti-sobreposição', () => {
-  assert.match(html, /scroll-margin-top:118px/);
-  assert.match(html, /scroll-margin-top:168px/);
+  assert.match(html, /scroll-margin-top:96px/);
+  assert.match(html, /scroll-margin-top:84px/);
   assert.match(advanced, /font-size="10">Negociação/);
   assert.match(advanced, /font-size="10">Definições/);
   assert.match(html, /Anti-sobreposição/);
