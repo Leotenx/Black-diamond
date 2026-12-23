@@ -4,7 +4,7 @@ import assert from 'node:assert';
 import zlib from 'node:zlib';
 import {
   renderTradeChartPng, renderClosedResultPng, closedResultSummary,
-  cleanCandles, normalizeTrade, chartFooterLines,
+  cleanCandles, normalizeTrade, chartFooterLines, chartAnalysis,
   CHART_WIDTH, CHART_HEIGHT,
 } from './trade-chart.js';
 
@@ -201,4 +201,105 @@ test('etiquetas BUY/SELL só de momentos reais do journal, sem repaint', async (
   // A própria operação confirmada ganha a sua etiqueta mesmo sem lista.
   const own = renderTradeChartPng({ trade: sellTrade, candles: cs, outcome: 'OPEN' });
   assert.ok(!own.equals(without));
+});
+
+test('foto estilo referência: oferta/procura, tendência, Entry Short, StopLoss, Target, Fibonacci só real', () => {
+  const cs = Array.from({ length: 64 }, (_, i) => {
+    const c = 3660 - i * 0.6 + Math.sin(i / 2) * 3;
+    return { t: Date.UTC(2026, 11, 16, 8, 0) + i * 900000,
+             o: c + 0.2, h: c + 0.6, l: c - 0.6, c };
+  });
+  const a = chartAnalysis(cs, 'SELL');
+  assert.ok(a.fibonacci, 'impulso descendente real qualifica Fibonacci');
+  assert.deepEqual(a.fibonacci.levels.map((l) => l.ratio), [0.618, 0.786, 1, 1.272, 1.414, 2, 2.414]);
+  const range = a.fibonacci.high - a.fibonacci.low;
+  assert.ok(Math.abs(a.fibonacci.levels[6].price - (a.fibonacci.high - range * 2.414)) < 1e-9);
+  assert.ok(Math.abs(a.fibonacci.levels[3].price - (a.fibonacci.high - range * 1.272)) < 1e-9);
+  assert.ok(a.trendline && a.trendline.slopePerCandle < 0, 'linha por máximos descendentes reais');
+  const png = renderTradeChartPng({ trade: sellTrade, candles: cs, outcome: 'OPEN' });
+  const img = decodePngPixels(png);
+  assert.ok(hasColor(img, [45, 212, 191]), 'faixa Target verde-azulada');
+  assert.ok(hasColor(img, [192, 132, 252]), 'linhas Fibonacci');
+  assert.ok(a.bos.length >= 1 && a.bos.every((b) => b.toIndex > b.fromIndex),
+            'BOS só de quebra real de swing');
+  assert.ok(hasColor(img, [56, 189, 248]), 'etiquetas/linhas BOS');
+  // Zonas Fibonacci entrada 0.618–0.786 e alvo 1.272–1.414 reais.
+  assert.ok(Math.abs(a.fibonacci.entryZone.high - (a.fibonacci.high - range * 0.618)) < 1e-9);
+  assert.ok(Math.abs(a.fibonacci.entryZone.low - (a.fibonacci.high - range * 0.786)) < 1e-9);
+  assert.ok(Math.abs(a.fibonacci.targetZone.high - (a.fibonacci.high - range * 1.272)) < 1e-9);
+  assert.ok(Math.abs(a.fibonacci.targetZone.low - (a.fibonacci.high - range * 1.414)) < 1e-9);
+  assert.ok(a.liquidityLine && Number.isFinite(a.liquidityLine.level),
+            'liquidity line de swing/equal real');
+  assert.ok(hasColor(img, [250, 204, 21]), 'liquidity line amarela na foto');
+  // Caixa Entry Short rosa como na referência (alpha sobre painel).
+  assert.ok((() => { for (let i = 0; i < img.px.length; i += 3) { const r = img.px[i], g = img.px[i+1], b = img.px[i+2]; if (r > 110 && g > 40 && g < 110 && b > 90) return true; } return false; })(),
+            'caixa Entry Short rosa');
+  // Sem impulso/base reais: nada inventado.
+  const flat = Array.from({ length: 40 }, (_, i) => ({
+    t: Date.UTC(2026, 11, 16) + i * 900000, o: 100, h: 101, l: 99, c: 100,
+  }));
+  const none = chartAnalysis(flat, 'SELL');
+  assert.equal(none.fibonacci, null);
+  assert.equal(none.demand, null);
+  assert.equal(none.supply, null);
+  assert.equal(none.trendline, null);
+  assert.deepEqual(none.bos, []);
+  // Impulso contra a direção não desenha Fibonacci dessa direção.
+  assert.equal(chartAnalysis(cs, 'BUY').fibonacci, null);
+});
+
+test('foto: linha de resistência e fundo em curva com distância ao alvo só reais', () => {
+  const cs = Array.from({ length: 64 }, (_, i) => {
+    const c = i < 14 ? 110 : 110 - 12 * Math.sin(Math.PI * (i - 14) / 49);
+    const o = i ? csPrev(i) : c;
+    function csPrev(j) { return j - 1 < 14 ? 110 : 110 - 12 * Math.sin(Math.PI * (j - 15) / 49); }
+    return { t: Date.UTC(2026, 11, 23, 8) + i * 1800000, o,
+             h: Math.max(o, c) + 0.3, l: Math.min(o, c) - 0.3, c };
+  });
+  const a = chartAnalysis(cs, 'BUY');
+  assert.ok(a.roundedBottom, 'U real detetado');
+  assert.ok(a.roundedBottom.targetDistance > 8);
+  assert.ok(Math.abs(a.roundedBottom.target -
+    (a.roundedBottom.resistance + a.roundedBottom.targetDistance)) < 1e-9);
+  const buy = { asset: 'XAUUSD', timeframe: '30m', direction: 'BUY',
+    entry: 110.5, stop_loss: 105, tp1: 116, tp2: 121.5, tp3: 127,
+    created_at: new Date(Date.UTC(2026, 11, 23, 8) + 60 * 1800000).toISOString() };
+  const png = renderTradeChartPng({ trade: buy, candles: cs, outcome: 'OPEN' });
+  assert.ok(png.length > 5000);
+  const flat = Array.from({ length: 40 }, (_, i) => ({
+    t: Date.UTC(2026, 11, 23) + i * 1800000, o: 100, h: 101, l: 99, c: 100 }));
+  assert.equal(chartAnalysis(flat, 'BUY').roundedBottom, null);
+  assert.equal(chartAnalysis(flat, 'BUY').resistance, null);
+});
+
+test('foto: triângulo ascendente Resistance/Support line, Entry LONG na quebra, target distance', () => {
+  const pts = [100, 110, 102, 110, 105, 110, 107, 112.5];
+  const closes = [];
+  for (let s = 0; s < pts.length - 1; s++) {
+    for (let j = 0; j < 6; j++) closes.push(pts[s] + (pts[s + 1] - pts[s]) * j / 6);
+  }
+  closes.push(112.5);
+  const cs = closes.map((c, i) => {
+    const o = i ? closes[i - 1] : c;
+    return { t: Date.UTC(2026, 11, 23, 8) + i * 1800000, o,
+             h: Math.max(o, c) + 0.1, l: Math.min(o, c) - 0.1, c };
+  });
+  const a = chartAnalysis(cs, 'BUY');
+  assert.ok(a.ascendingTriangle, 'triângulo real detetado');
+  assert.equal(a.ascendingTriangle.confirmed, true);
+  assert.ok(a.ascendingTriangle.supportLine.to.price >
+            a.ascendingTriangle.supportLine.from.price, 'Support line ascendente');
+  assert.ok(Math.abs(a.ascendingTriangle.measuredTarget -
+    a.ascendingTriangle.resistanceLine -
+    a.ascendingTriangle.targetDistance) < 1e-9, 'target distance = altura inicial');
+  const buy = { asset: 'XAUUSD', timeframe: '30m', direction: 'BUY',
+    entry: 112.5, stop_loss: 107, tp1: 118, tp2: 123.5, tp3: 129,
+    created_at: new Date(Date.UTC(2026, 11, 23, 8) + 40 * 1800000).toISOString() };
+  const img = decodePngPixels(renderTradeChartPng({ trade: buy, candles: cs, outcome: 'OPEN' }));
+  assert.ok(hasColor(img, [217, 70, 239]), 'Resistance/Support line magenta');
+  assert.ok(hasColor(img, [249, 115, 22]), 'Entry LONG laranja na quebra');
+  // Sem padrão real: nada inventado.
+  const flat = Array.from({ length: 40 }, (_, i) => ({
+    t: Date.UTC(2026, 11, 23) + i * 1800000, o: 100, h: 101, l: 99, c: 100 }));
+  assert.equal(chartAnalysis(flat, 'BUY').ascendingTriangle, null);
 });

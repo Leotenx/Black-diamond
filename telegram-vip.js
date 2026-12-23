@@ -233,7 +233,8 @@ export function greenFlagsFor(signal) {
   const strongBreakoutFavor = ind.breakoutQuality === 'strong' &&
     ind.breakoutDirection === favorWord;
   const levelSpace = (room !== null && room >= 0.8) || strongBreakoutFavor ||
-    ind.retestDirection === favorWord || ind.zoneFavor === favorWord;
+    ind.retestDirection === favorWord || ind.zoneFavor === favorWord ||
+    (ind.zoneTrendlineConfirmed && ind.zoneTrendlineDirection === favorWord);
   const htf = signal?.higherTimeframe;
   const htfTrend = Boolean(htf && !htf.unavailable && htf.trend === favorWord);
   const strongCandle = (ind.patternDirection === favorWord &&
@@ -242,7 +243,8 @@ export function greenFlagsFor(signal) {
     (ind.basePatternDirection === favorWord && ind.basePatternConfirmed) ||
     strongBreakoutFavor || ind.rejectionDirection === favorWord ||
     (ind.smartMoneyStatus === 'confirmed' && ind.smartMoneyDirection === favorWord) ||
-    ind.retestDirection === favorWord || ind.volumeConfirmation === favorWord;
+    ind.retestDirection === favorWord || ind.volumeConfirmation === favorWord ||
+    (ind.zoneTrendlineConfirmed && ind.zoneTrendlineDirection === favorWord);
   const flags = [
     { key: 'level', label: 'suporte/resistência com espaço', ok: levelSpace },
     { key: 'htf', label: 'tendência do timeframe maior', ok: htfTrend },
@@ -367,7 +369,9 @@ export function assessVipMoment(signal) {
   const baseFavor = ind.basePatternDirection === favorWord && ind.basePatternConfirmed;
   const smcFavor = ind.smartMoneyStatus === 'confirmed' &&
     ind.smartMoneyDirection === favorWord;
-  const structureFavor = strongBreakoutFavor || retestFavor || rejectionFavor || chartFavor || baseFavor || smcFavor ||
+  const zoneTrendlineFavor = Boolean(ind.zoneTrendlineConfirmed) &&
+    ind.zoneTrendlineDirection === favorWord;
+  const structureFavor = strongBreakoutFavor || retestFavor || rejectionFavor || chartFavor || baseFavor || smcFavor || zoneTrendlineFavor ||
     zoneFavor || ind.breakoutValid === true ||
     (buy && (structureWord === 'bullish' || ind.bos === 'bullish' ||
              ind.choch === 'bullish' || /^Bullish\b/.test(String(ind.structure || '')) ||
@@ -431,6 +435,12 @@ export function assessVipMoment(signal) {
       ind.smartMoneyDirection !== favorWord) {
     reasons.push(`Smart Money confirmado contra a direção (${ind.smartMoneyLabel || ind.smartMoneyDirection}) — retido`);
   }
+  // Padrão zona+tendência CONFIRMADO contra (oferta/procura + linha +
+  // rejeição + Fibonacci) retém; em formação não veta nem abre.
+  if (ind.zoneTrendlineConfirmed && ind.zoneTrendlineDirection &&
+      ind.zoneTrendlineDirection !== favorWord) {
+    reasons.push(`padrão zona+tendência confirmado contra a direção (${ind.zoneTrendlineLabel || ind.zoneTrendlinePattern}) — retido`);
+  }
   // Reteste confirmado ou rejeição S/R contra a direção: estrutura
   // fresca contra a entrada — retém (simétrico compra/venda).
   if (ind.retestDirection && ind.retestDirection !== favorWord) {
@@ -455,7 +465,7 @@ export function assessVipMoment(signal) {
   }
   const candleTriggerFavor = Boolean(ind.entryTrigger) ||
     ind.patternDirection === favorWord || strongBreakoutFavor ||
-    retestFavor || rejectionFavor || ind.pullbackConfirmed === favorWord ||
+    retestFavor || rejectionFavor || zoneTrendlineFavor || ind.pullbackConfirmed === favorWord ||
     (ind.smartMoneyStatus === 'confirmed' && ind.smartMoneyDirection === favorWord);
   if (!candleTriggerFavor) {
     reasons.push('sem gatilho de vela fechada a favor — momento ainda não confirmado');
@@ -621,6 +631,50 @@ export function tradeStats(trades = []) {
     totalCostR: netN ? +costSum.toFixed(2) : null,
     withCost: netN, withoutCost,
     costNote: 'líquido = bruto − spread/slippage ESTIMADO por ativo/hora; operações antigas sem custo ficam só no bruto',
+  };
+}
+
+// Resultados da semana (segunda–domingo, Europe/Lisbon) só do journal
+// real guardado: operações CLOSED com closed_at dentro da semana.
+// Sem operações registadas devolve zeros/null e a nota explícita —
+// nunca números inventados nem lucro em euros.
+export function weeklyTradeStats(trades = [], at = new Date()) {
+  const lisbonDate = (d) => {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(d);
+    const get = (t) => parts.find((x) => x.type === t)?.value;
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  };
+  const today = lisbonDate(at instanceof Date ? at : new Date(at));
+  const [yy, mm, dd] = today.split('-').map(Number);
+  const dow = new Date(Date.UTC(yy, mm - 1, dd)).getUTCDay(); // 0=domingo
+  const monday = new Date(Date.UTC(yy, mm - 1, dd - ((dow + 6) % 7)));
+  const sunday = new Date(monday.getTime() + 6 * 86400e3);
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const weekStart = iso(monday), weekEnd = iso(sunday);
+  const inWeek = (trades || []).filter((t) => {
+    if (!t || !(t.status === 'CLOSED' || t.outcome)) return false;
+    const closed = Date.parse(t.closed_at || '');
+    if (!Number.isFinite(closed)) return false;
+    const day = lisbonDate(new Date(closed));
+    return day >= weekStart && day <= weekEnd;
+  });
+  const stats = tradeStats(inWeek);
+  let wins = 0, losses = 0, breakevens = 0, withoutResult = 0;
+  for (const t of inWeek) {
+    const r = Number(t.result_r);
+    if (t.result_r === null || t.result_r === undefined || !Number.isFinite(r)) {
+      withoutResult++;
+    } else if (r > 0.005) wins++;
+    else if (r < -0.005) losses++;
+    else breakevens++;
+  }
+  return {
+    weekStart, weekEnd, ...stats, wins, losses, breakevens, withoutResult,
+    note: inWeek.length
+      ? 'resultados reais do journal VIP desta semana (R, parciais em terços); passado não garante futuro'
+      : 'sem operações fechadas registadas no journal VIP esta semana — sem números inventados',
   };
 }
 
@@ -1195,8 +1249,8 @@ export function createTelegramVip(options = {}) {
       await ensureTables();
       const rows = await q(
         "SELECT * FROM telegram_vip_trades WHERE status='CLOSED' ORDER BY closed_at");
-      return tradeStats(rows);
-    } catch { return tradeStats([]); }
+      return { ...tradeStats(rows), week: weeklyTradeStats(rows, nowFn()) };
+    } catch { return { ...tradeStats([]), week: weeklyTradeStats([], nowFn()) }; }
   }
 
   // Publica uma tentativa (um ativo) da janela atual, se passar e

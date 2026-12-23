@@ -278,8 +278,11 @@ export function validateCandles(cs, tf, now) {
 const swings = (cs, k = 3) => {
   const hi = [], lo = [];
   for (let i = k; i < cs.length - k; i++) {
-    if (cs.slice(i - k, i + k + 1).every((x, j) => j === k || x.h < cs[i].h)) hi.push({ i, p: cs[i].h });
-    if (cs.slice(i - k, i + k + 1).every((x, j) => j === k || x.l > cs[i].l)) lo.push({ i, p: cs[i].l });
+    // Platô de 2 velas no extremo conta uma vez (a segunda), não zero.
+    if (cs.slice(i - k, i + k + 1).every((x, j) => j === k ||
+        (j < k ? x.h <= cs[i].h : x.h < cs[i].h))) hi.push({ i, p: cs[i].h });
+    if (cs.slice(i - k, i + k + 1).every((x, j) => j === k ||
+        (j < k ? x.l >= cs[i].l : x.l > cs[i].l))) lo.push({ i, p: cs[i].l });
   }
   return { hi, lo };
 };
@@ -1060,6 +1063,102 @@ export function detectSupplyDemand(candles, atrVal = null) {
   return out;
 }
 
+// Padrão da referência (23/12/2026): zona de oferta/procura + linha de
+// tendência + Entry Short/Long + StopLoss além da zona + Target na
+// extensão Fibonacci. CONFIRMADO só com tudo real na vela FECHADA:
+// (1) zona válida (base+impulso) tocada/retestada pela vela de
+// confirmação; (2) linha de tendência por dois swings reais alinhados,
+// projetada até à vela atual, com fecho do lado certo; (3) vela de
+// rejeição na direção (corpo >=0,25×ATR ou pavio de rejeição >=35%);
+// (4) impulso dominante >=2,5×ATR na direção com espaço >=0,8×ATR até
+// à extensão 1.272. Falta alguma peça = 'forming' (não abre, não veta).
+// Confirmado conta como gatilho/estrutura, mas a abertura continua a
+// exigir o filtro de qualidade completo (confiança/checklist/HTF/etc).
+export function detectZoneTrendlinePattern(candles, atrVal = null) {
+  const none = { pattern: null, label: null, direction: null, status: null,
+                 confirmed: false, zone: null, trendline: null,
+                 fibExtension1272: null, fibExtension1414: null,
+                 fibEntryZone: null, fibTargetZone: null, context: [] };
+  if (!Array.isArray(candles) || candles.length < 30 || !(atrVal > 0)) return none;
+  const cs = candles, confirm = cs.at(-1), idx = cs.length - 1;
+  const zones = detectSupplyDemand(cs, atrVal);
+  const { hi: swingHi, lo: swingLo } = swings(cs, 2);
+  const win = cs.slice(-50), off = cs.length - win.length;
+  let hiI = 0, loI = 0;
+  win.forEach((c, i) => { if (c.h > win[hiI].h) hiI = i; if (c.l < win[loI].l) loI = i; });
+  const hi = win[hiI].h, lo = win[loI].l, range = hi - lo;
+
+  const check = (direction) => {
+    const sell = direction === 'bearish';
+    const zone = sell ? zones.supply : zones.demand;
+    const anchors = sell ? swingHi : swingLo;
+    let trendline = null;
+    for (let j = anchors.length - 1; j >= 1 && !trendline; j--) {
+      const b = anchors[j], a = anchors[j - 1];
+      if ((sell ? b.p < a.p : b.p > a.p) && b.i - a.i >= 5) {
+        const slope = (b.p - a.p) / (b.i - a.i);
+        trendline = { fromIndex: a.i, toIndex: b.i, fromPrice: a.p, toPrice: b.p,
+                      projected: b.p + slope * (idx - b.i) };
+      }
+    }
+    const impulseOk = range >= 2.5 * atrVal && Math.abs(hiI - loI) >= 4 &&
+      (sell ? hiI < loI : loI < hiI);
+    const ext1272 = sell ? hi - range * 1.272 : lo + range * 1.272;
+    const ext1414 = sell ? hi - range * 1.414 : lo + range * 1.414;
+    // Zonas Fibonacci da referência: entrada 0.618–0.786 e alvo
+    // 1.272–1.414 do impulso dominante real (mesma fórmula dos níveis
+    // da foto). Só referência de espaço/entrada — não muda Entry/SL/TP
+    // da operação nem baixa o filtro de qualidade.
+    const fibLevel = (f) => sell ? hi - range * f : lo + range * f;
+    const fibEntryZone = impulseOk ? {
+      low: Math.min(fibLevel(0.618), fibLevel(0.786)),
+      high: Math.max(fibLevel(0.618), fibLevel(0.786)),
+    } : null;
+    const fibTargetZone = impulseOk ? {
+      low: Math.min(ext1272, ext1414), high: Math.max(ext1272, ext1414),
+    } : null;
+    const roomOk = impulseOk &&
+      (sell ? confirm.c - ext1272 : ext1272 - confirm.c) >= 0.8 * atrVal;
+    const zoneTouched = Boolean(zone) && (sell
+      ? confirm.h >= zone.low - 0.1 * atrVal && confirm.c < zone.high
+      : confirm.l <= zone.high + 0.1 * atrVal && confirm.c > zone.low);
+    const lineOk = Boolean(trendline) &&
+      Math.abs(confirm.c - trendline.projected) <= 1.2 * atrVal &&
+      (sell ? confirm.c <= trendline.projected + 0.15 * atrVal
+            : confirm.c >= trendline.projected - 0.15 * atrVal);
+    const body = Math.abs(confirm.c - confirm.o);
+    const candleRange = Math.max(confirm.h - confirm.l, 1e-9);
+    const wick = sell ? confirm.h - Math.max(confirm.o, confirm.c)
+                      : Math.min(confirm.o, confirm.c) - confirm.l;
+    const rejectionOk = (sell ? confirm.c < confirm.o : confirm.c > confirm.o) &&
+      (body >= 0.25 * atrVal || wick / candleRange >= 0.35);
+    const pieces = { zoneTouched, lineOk, rejectionOk, roomOk };
+    const confirmed = Object.values(pieces).every(Boolean);
+    const forming = Boolean(zone && trendline && impulseOk);
+    if (!confirmed && !forming) return null;
+    return {
+      pattern: sell ? 'supply-trendline-short' : 'demand-trendline-long',
+      label: sell ? 'Oferta + linha de tendência (Entry Short)'
+                  : 'Procura + linha de tendência (Entry Long)',
+      direction, status: confirmed ? 'confirmed' : 'forming', confirmed,
+      zone: zone ? { low: zone.low, high: zone.high } : null,
+      trendline, fibExtension1272: ext1272, fibExtension1414: ext1414,
+      fibEntryZone, fibTargetZone,
+      context: [
+        zoneTouched ? `toque na zona de ${sell ? 'oferta' : 'procura'}` : 'sem toque confirmado na zona',
+        lineOk ? 'fecho do lado certo da linha de tendência' : 'linha de tendência por confirmar',
+        rejectionOk ? 'vela fechada de rejeição a favor' : 'sem vela de rejeição a favor',
+        roomOk ? 'espaço até à extensão Fibonacci 1.272' : 'sem espaço/impulso Fibonacci confirmado',
+        ...(fibEntryZone ? [`zona de entrada Fibonacci 0.618–0.786 (${fibEntryZone.low.toFixed(2)}–${fibEntryZone.high.toFixed(2)})`] : []),
+        ...(fibTargetZone ? [`zona-alvo Fibonacci 1.272–1.414 (${fibTargetZone.low.toFixed(2)}–${fibTargetZone.high.toFixed(2)})`] : []),
+      ],
+    };
+  };
+  const bear = check('bearish'), bull = check('bullish');
+  if (bear?.confirmed && bull?.confirmed) return none; // contraditório: neutro
+  return bear?.confirmed ? bear : bull?.confirmed ? bull : bear || bull || none;
+}
+
 // Padrões GRÁFICOS (fotos do Leomonde) com confirmação obrigatória por
 // rompimento da neckline/linha na vela FECHADA — nunca antecipar um
 // padrão ainda em formação. Swings reais (k=2) das últimas ~90 velas,
@@ -1070,7 +1169,7 @@ export function detectSupplyDemand(candles, atrVal = null) {
 // vai só como referência de espaço até aos TP — NÃO muda TP 1:1/1:2/1:3.
 export function detectChartPattern(candles, atrVal = null) {
   const none = { pattern: null, label: null, direction: null, strength: null,
-                 confirmed: false, neckline: null, measuredTarget: null,
+                 confirmed: false, neckline: null, measuredTarget: null, targetDistance: null,
                  heightAtr: null, breakoutCandlesAgo: null, retest: false,
                  context: [] };
   if (!Array.isArray(candles) || candles.length < 25) return none;
@@ -1118,17 +1217,19 @@ export function detectChartPattern(candles, atrVal = null) {
     return null;
   };
   const candidates = [];
-  const push = (pattern, label, direction, levelAt, height, ctx) => {
+  const push = (pattern, label, direction, levelAt, height, ctx, extra = {}) => {
     const br = confirmedBreak(levelAt, direction);
     if (!br || !(height >= 0.8 * scale)) return;
     const s = direction === 'bullish' ? 1 : -1;
     const neck = levelAt(n - 1);
     candidates.push({ pattern, label, direction, strength: 'strong',
       confirmed: true, neckline: neck,
-      measuredTarget: neck + s * height, heightAtr: +(height / scale).toFixed(2),
+      measuredTarget: neck + s * height, targetDistance: height,
+      heightAtr: +(height / scale).toFixed(2),
       breakoutCandlesAgo: br.ago, retest: br.retest,
       context: [...ctx, br.retest ? 'quebra + reteste da linha confirmado'
-                                   : 'quebra da neckline/linha confirmada no fecho'] });
+                                   : 'quebra da neckline/linha confirmada no fecho'],
+      ...extra });
   };
   const lineThrough = (a, b) => (i) =>
     a.p + (b.p - a.p) * (i - a.i) / Math.max(1, b.i - a.i);
@@ -1177,8 +1278,8 @@ export function detectChartPattern(candles, atrVal = null) {
       const height = Math.abs(pts[0].p - neckPt.p);
       push(top ? (count === 3 ? 'triple-top' : 'double-top')
                : (count === 3 ? 'triple-bottom' : 'double-bottom'),
-           top ? (count === 3 ? 'topo triplo' : 'topo duplo')
-               : (count === 3 ? 'fundo triplo' : 'fundo duplo'),
+           top ? (count === 3 ? '3 picos (topo triplo)' : 'topo duplo')
+               : (count === 3 ? '3 vales (fundo triplo)' : 'fundo duplo'),
            top ? 'bearish' : 'bullish', () => neckPt.p, height,
            [`${count} toques no mesmo nível (tolerância 0,35× ATR)`]);
       break;
@@ -1200,8 +1301,22 @@ export function detectChartPattern(candles, atrVal = null) {
         if (flatHi && flatLo && flat([h1, h2]) && flat([l1, l2])) {
           push('rectangle-bullish', 'retângulo rompido para cima', 'bullish', upper, heightNow, ['topo e fundo planos']);
           push('rectangle-bearish', 'retângulo rompido para baixo', 'bearish', lower, heightNow, ['topo e fundo planos']);
-        } else if (flatHi && sLo > 0.02) {
-          push('ascending-triangle', 'triângulo ascendente', 'bullish', upper, heightStart, ['resistência plana, fundos ascendentes']);
+        } else if (flatHi && flat([h1, h2]) && sLo > 0.02 && converging) {
+          // Triângulo ascendente (referência): Resistance line plana
+          // (2+ topos no mesmo nível), Support line ascendente (fundos
+          // cada vez mais altos) a comprimir contra a resistência.
+          // Entry LONG só na quebra: fecho fresco >=0,08× ATR acima da
+          // Resistance line (confirmedBreak) — toque/pavio não abre.
+          // Target distance = altura inicial do triângulo; objetivo
+          // medido = resistência + altura, só referência de espaço.
+          const resistanceLine = Math.max(h1.p, h2.p);
+          push('ascending-triangle', 'triângulo ascendente (Entry LONG na quebra)',
+               'bullish', () => resistanceLine, heightStart,
+               [`Resistance line plana em ${resistanceLine.toFixed(2)}`,
+                `Support line ascendente (fundos ${l1.p.toFixed(2)} → ${l2.p.toFixed(2)})`,
+                `Entry LONG na quebra da Resistance line, target distance ${heightStart.toFixed(2)}`],
+               { resistanceLine,
+                 supportLine: { from: l1, to: l2, slopeAtrPerCandle: +sLo.toFixed(4) } });
         } else if (flatLo && sHi < -0.02) {
           push('descending-triangle', 'triângulo descendente', 'bearish', lower, heightStart, ['suporte plano, topos descendentes']);
         } else if (sHi < -0.02 && sLo > 0.02 && converging) {
@@ -1252,6 +1367,32 @@ export function detectChartPattern(candles, atrVal = null) {
       break;
     }
   }
+  // --- Fundo em curva (Entry LONG): fundo arredondado em U, bordos
+  // (resistência) ao mesmo nível, vários fechos perto do fundo no meio
+  // e subida do lado direito. Só confirma com fecho fresco acima da
+  // linha de resistência dos bordos; distância ao alvo = profundidade
+  // do fundo (target distance), só referência de espaço.
+  for (const winLen of [60, 50, 40, 30]) {
+    if (n < winLen + 5) continue;
+    const w = cs.slice(n - winLen - 1, n - 1);
+    const third = Math.floor(winLen / 3);
+    const left = w.slice(0, third), mid = w.slice(third, 2 * third), right = w.slice(2 * third);
+    const rimL = Math.max(...left.map((c) => c.h));
+    const rimR = Math.max(...right.map((c) => c.h));
+    const bottom = Math.min(...mid.map((c) => c.l));
+    const resistance = Math.max(rimL, rimR);
+    const depth = resistance - bottom;
+    if (depth < 2 * scale || Math.abs(rimL - rimR) > 0.6 * scale) continue;
+    const nearBottom = mid.filter((c) => Math.abs(c.c - bottom) <= 0.5 * scale).length;
+    if (nearBottom < 4) continue;
+    // Lado direito a subir de volta para a resistência (curva completa).
+    if (right.at(-1).c < resistance - 0.8 * scale) continue;
+    push('rounded-bottom', 'fundo em curva (Entry LONG)', 'bullish',
+         () => resistance, depth,
+         [`fundo arredondado em U, quebra da linha de resistência ${resistance.toFixed(2)}, distância ao alvo ${depth.toFixed(2)}`]);
+    break;
+  }
+
   // --- Cup and handle / invertido (aproximação por swings/janela) ---
   for (const inv of [false, true]) {
     for (const winLen of [50, 40, 30]) {
@@ -1277,6 +1418,57 @@ export function detectChartPattern(candles, atrVal = null) {
            inv ? 'bearish' : 'bullish', () => rimR, depth,
            ['taça arredondada + asa rasa, quebra do bordo']);
       break;
+    }
+  }
+
+  // --- Quebra de resistência: 2+ topos reais no mesmo nível (flat) e
+  // fecho fresco >=0,08× ATR acima dela. Sem fecho acima, não confirma
+  // (toque/pavio na resistência não é quebra).
+  if (his.length >= 2) {
+    const pts = his.slice(-3).filter((x) => x.i >= n - 40);
+    const use = pts.length >= 2 && flat(pts.slice(-2)) ? pts.slice(-2) : null;
+    if (use && use.at(-1).i - use[0].i >= 5) {
+      const resistance = Math.max(...use.map((x) => x.p));
+      const valleysBetween = los.filter((x) => x.i > use[0].i && x.i < use.at(-1).i);
+      const base = valleysBetween.length
+        ? Math.min(...valleysBetween.map((x) => x.p)) : resistance - 2 * scale;
+      push('resistance-breakout', 'quebra de resistência', 'bullish',
+           () => resistance, resistance - base,
+           [`${use.length} topos na resistência ${resistance.toFixed(2)}, fecho acima confirmado`]);
+    }
+  }
+  // --- AB=CD harmónico: 4 swings alternados A-B-C-D, BC retraça
+  // 38,2–88,6% de AB e CD ≈ AB (0,85–1,15×). Só confirma com vela
+  // fechada de reversão a partir de D (fecho além de D na direção da
+  // reversão); D sem confirmação é só formação, não abre.
+  if (alt.length >= 4) {
+    const [A, B, C, D] = alt.slice(-4);
+    if (D.i >= n - 8 && D.i - A.i >= 12) {
+      const ab = Math.abs(B.p - A.p), bc = Math.abs(C.p - B.p), cd = Math.abs(D.p - C.p);
+      const retrace = ab > 0 ? bc / ab : 0;
+      const ratio = ab > 0 ? cd / ab : 0;
+      if (ab >= 2 * scale && retrace >= 0.382 && retrace <= 0.886 &&
+          ratio >= 0.85 && ratio <= 1.15) {
+        const abcdPush = (pattern, label, direction) => {
+          const sgn = direction === 'bullish' ? 1 : -1;
+          // Reversão a partir de D: fecho atual >=0,25× ATR além de D
+          // na direção da reversão (D é swing, já tem velas depois).
+          if (sgn * (last.c - D.p) < 0.25 * scale) return;
+          candidates.push({ pattern, label, direction, strength: 'strong',
+            confirmed: true, neckline: D.p,
+            measuredTarget: D.p + sgn * ab, targetDistance: ab,
+            heightAtr: +(ab / scale).toFixed(2),
+            breakoutCandlesAgo: n - 1 - D.i, retest: false,
+            context: [`AB=CD completo (CD/AB ${ratio.toFixed(2)}), reversão confirmada a partir de D`] });
+        };
+        // Alta: A topo, B fundo, C topo mais baixo, D fundo (conclusão).
+        // Baixa: A fundo, B topo, C fundo mais alto, D topo (conclusão).
+        if (A.type === 'hi' && C.p < A.p && D.p < B.p) {
+          abcdPush('ab-cd-bullish', 'AB=CD de alta', 'bullish');
+        } else if (A.type === 'lo' && C.p > A.p && D.p > B.p) {
+          abcdPush('ab-cd-bearish', 'AB=CD de baixa', 'bearish');
+        }
+      }
     }
   }
 
@@ -1311,9 +1503,15 @@ export function detectChartPattern(candles, atrVal = null) {
   // Prioridade: quebra mais fresca; na mesma frescura, padrões de
   // reversão (cabeça e ombros, duplo/triplo, montanhas/rios, cup)
   // vencem leituras geométricas genéricas (triângulo/canal/retângulo).
-  const reversal = /head-and-shoulders|double-|triple-|mountains|rivers|cup|wolfe/;
+  // Triângulo ascendente é mais específico que a quebra de resistência
+  // simples (exige Support line ascendente a comprimir), mas padrões de
+  // reversão completos (cabeça e ombros, duplo/triplo, cup, AB=CD)
+  // continuam a vencer na mesma frescura.
+  const tier = (pattern) =>
+    /head-and-shoulders|double-|triple-|mountains|rivers|cup|wolfe|ab-cd|rounded-bottom/.test(pattern) ? 2
+    : (pattern === 'ascending-triangle' || pattern === 'resistance-breakout') ? 1 : 0;
   candidates.sort((a, b) => a.breakoutCandlesAgo - b.breakoutCandlesAgo ||
-    (reversal.test(b.pattern) - reversal.test(a.pattern)) ||
+    tier(b.pattern) - tier(a.pattern) ||
     b.heightAtr - a.heightAtr);
   return candidates[0];
 }
@@ -1547,7 +1745,7 @@ export function detectBasePattern(candles, atrVal = null) {
 // nunca se antecipa nem se promete resultado.
 export function detectSmartMoney(candles, atrVal = null) {
   const none = { bos: null, choch: null, sweep: null, fvg: null,
-    orderBlock: null, setup: null, context: [] };
+    orderBlock: null, setup: null, liquidityLine: null, context: [] };
   if (!Array.isArray(candles) || candles.length < 30) return none;
   const cs = candles.filter((c) => c && [c.o, c.h, c.l, c.c].every(Number.isFinite));
   if (cs.length < 30) return none;
@@ -1633,6 +1831,26 @@ export function detectSmartMoney(candles, atrVal = null) {
   sweeps.sort((a, b) => a.index - b.index ||
     (a.type === 'swing' ? 0 : 1) - (b.type === 'swing' ? 0 : 1));
   const sweep = sweeps.at(-1) || null;
+  // Liquidity line (referência): linha horizontal onde a liquidez
+  // descansa — máximos/mínimos iguais (equal highs/lows) de swings
+  // reais, ou o swing mais próximo do preço. Se já foi varrida
+  // (pavio além + fecho de volta), fica marcada swept. Sem swing real
+  // perto, null — nenhuma linha inventada.
+  let liquidityLine = null;
+  if (sweep) {
+    liquidityLine = { level: sweep.level, side: sweep.side, type: sweep.type,
+                      index: sweep.index, swept: true };
+  } else {
+    const equal = pools.filter((x) => x.type.startsWith('equal'));
+    const candidates = (equal.length ? equal : pools)
+      .filter((x) => Math.abs(x.level - last.c) <= 6 * scale)
+      .sort((a, b) => Math.abs(a.level - last.c) - Math.abs(b.level - last.c));
+    if (candidates.length) {
+      const c0 = candidates[0];
+      liquidityLine = { level: c0.level, side: c0.side, type: c0.type,
+                        index: c0.index, swept: false };
+    }
+  }
 
   // FVG com zona e estado: ativo só se não foi preenchido/partido.
   const fvgs = [];
@@ -1722,7 +1940,10 @@ export function detectSmartMoney(candles, atrVal = null) {
     orderBlock ? `order block ${orderBlock.direction} ${orderBlock.low.toFixed(2)}–${orderBlock.high.toFixed(2)} (${orderBlock.status})` : null,
     setup?.label || null,
   ].filter(Boolean);
-  return { bos, choch, sweep, fvg, orderBlock, setup, context };
+  if (liquidityLine) context.push(
+    `Liquidity line ${liquidityLine.type} em ${liquidityLine.level.toFixed(2)}` +
+    (liquidityLine.swept ? ' (varrida: pavio além + fecho de volta)' : ' (por varrer)'));
+  return { bos, choch, sweep, fvg, orderBlock, setup, liquidityLine, context };
 }
 
 // Sessões Londres/Nova Iorque como CONTEXTO de volatilidade (sobretudo
@@ -1898,6 +2119,7 @@ export function analyze(asset, tf, cs, options = {}) {
   const liquidity = { above: lastHi ?? null, below: lastLo ?? null, swept: sweep };
   const retest = detectRetest(closed, a);
   const zones = detectSupplyDemand(closed, a);
+  const zoneTrendline = detectZoneTrendlinePattern(closed, a);
   const rejection = detectLevelRejection(confirm, nearestSupport, nearestResistance, a);
   const zoneFavor = (zones.demand && zones.demand.distanceAtr <= 0.5 &&
                      confirm.c > confirm.o) ? 'bullish'
@@ -1984,7 +2206,7 @@ export function analyze(asset, tf, cs, options = {}) {
     add(chartPatternInfo.direction === 'bullish' ? 8 : -8,
         `Padrão gráfico confirmado: ${chartPatternInfo.label} ` +
         `(${chartPatternInfo.context.join('; ')}; objetivo medido ` +
-        `${chartPatternInfo.measuredTarget.toFixed(2)} só como referência de espaço)`);
+        `${chartPatternInfo.measuredTarget.toFixed(2)} (distância ao alvo ${(chartPatternInfo.targetDistance ?? Math.abs(chartPatternInfo.measuredTarget - chartPatternInfo.neckline)).toFixed(2)}) só como referência de espaço)`);
   }
   if (basePatternInfo.pattern) {
     add(8, `Base confirmada: ${basePatternInfo.label} ` +
@@ -2007,6 +2229,11 @@ export function analyze(asset, tf, cs, options = {}) {
   if (zoneFavor) add(zoneFavor === 'bullish' ? 5 : -5,
     zoneFavor === 'bullish' ? 'Preço em zona de demanda com confirmação compradora'
                             : 'Preço em zona de oferta com confirmação vendedora');
+  if (zoneTrendline.confirmed) add(zoneTrendline.direction === 'bullish' ? 8 : -8,
+    `Padrão confirmado: ${zoneTrendline.label} (${zoneTrendline.context.join('; ')}; ` +
+    `extensão Fibonacci 1.272 em ${zoneTrendline.fibExtension1272.toFixed(2)} só como referência de espaço)`);
+  else if (zoneTrendline.pattern) reasons.push(
+    `Padrão em formação: ${zoneTrendline.label} — ainda não confirmado (${zoneTrendline.context.join('; ')})`);
   if (pullbackConfirmed && !retest) add(pullbackConfirmed === 'bullish' ? 5 : -5,
     `Pullback a confirmar na direção ${pullbackConfirmed === 'bullish' ? 'de alta' : 'de baixa'}`);
   if (volumeConfirmation) add(volumeConfirmation === 'bullish' ? 3 : -3,
@@ -2121,6 +2348,8 @@ export function analyze(asset, tf, cs, options = {}) {
                      retest ? (retest.direction === 'bullish' ? 1 : -1) : 0,
                      rejection ? (rejection.direction === 'bullish' ? 1 : -1) : 0,
                      zoneFavor ? (zoneFavor === 'bullish' ? 1 : -1) : 0,
+                     zoneTrendline.confirmed
+                       ? (zoneTrendline.direction === 'bullish' ? 1 : -1) : 0,
                      chartPatternInfo.direction === 'bullish' ? 1
                        : chartPatternInfo.direction === 'bearish' ? -1 : 0,
                      basePatternInfo.pattern ? 1 : 0,
@@ -2141,8 +2370,12 @@ export function analyze(asset, tf, cs, options = {}) {
   const chartFavor = chartPatternInfo.direction === dirWord;
   const smcFavor = smc.setup?.status === 'confirmed' &&
     smc.setup.direction === dirWord;
+  const zoneTrendlineFavor = zoneTrendline.confirmed &&
+    zoneTrendline.direction === dirWord;
   const entryTrigger = smcFavor
     ? `Smart Money confirmado: ${smc.setup.steps.join(' → ')}`
+    : zoneTrendlineFavor
+    ? `padrão confirmado ${zoneTrendline.label}: zona + tendência + rejeição + Fibonacci`
     : (chartFavor && chartPatternInfo.retest)
     ? `quebra + reteste da neckline (${chartPatternInfo.label})`
     : (dir === 'BUY' && basePatternInfo.pattern)
@@ -2164,6 +2397,7 @@ export function analyze(asset, tf, cs, options = {}) {
     `padrão ${pattern ? `${pattern} (${patternInfo.strength === 'strong' ? 'forte' : 'moderado'})` : 'sem padrão'}` +
     `${retest ? ` · reteste ${retest.direction === 'bullish' ? 'de alta' : 'de baixa'} confirmado` : ''}` +
     `${zoneFavor ? ` · zona de ${zoneFavor === 'bullish' ? 'demanda' : 'oferta'}` : ''}` +
+    `${zoneTrendline.pattern ? ` · padrão zona+tendência ${zoneTrendline.confirmed ? 'confirmado' : 'em formação'}` : ''}` +
     `${chartPatternInfo.pattern ? ` · padrão gráfico ${chartPatternInfo.label} confirmado` : ''}` +
     `${basePatternInfo.pattern ? ` · base ${basePatternInfo.label} confirmada` : ''}` +
     `${divergence ? ` · ${divergenceInfo.label}` : ''}` +
@@ -2186,14 +2420,22 @@ export function analyze(asset, tf, cs, options = {}) {
        breakout.direction === 'bullish' ? breakout.level : null,
        basePatternInfo.pattern ? basePatternInfo.pivot : null,
        smcFavor ? (smc.orderBlock?.low ?? smc.fvg?.low) : null,
+       zoneTrendlineFavor ? zoneTrendline.zone?.low : null,
        zones.demand?.low, nearestSupport]
     : [retest?.direction === 'bearish' ? retest.level : null,
        chartPatternInfo.direction === 'bearish' ? chartPatternInfo.neckline : null,
        breakout.direction === 'bearish' ? breakout.level : null,
        smcFavor ? (smc.orderBlock?.high ?? smc.fvg?.high) : null,
+       zoneTrendlineFavor ? zoneTrendline.zone?.high : null,
        zones.supply?.high, nearestResistance];
-  const structuralLevel = invalidationPriority.find((x) =>
-    Number.isFinite(x) && (dir === 'BUY' ? x < price : x > price)) ?? null;
+  const structuralCandidates = invalidationPriority.filter((x) =>
+    Number.isFinite(x) && (dir === 'BUY' ? x < price : x > price));
+  // Primeiro nível por prioridade que caiba no teto de risco; um nível
+  // demasiado longe não bloqueia outro nível estrutural válido.
+  const structuralLevel = structuralCandidates.find((x) => {
+    const d = Math.abs(price - x) + 0.1 * a;
+    return d > atrSlDist && d <= 2.4 * a && d <= price * SL_MAX_PCT;
+  }) ?? structuralCandidates[0] ?? null;
   const structuralDist = structuralLevel !== null
     ? Math.abs(price - structuralLevel) + 0.1 * a : null;
   const useStructural = structuralDist !== null &&
@@ -2287,6 +2529,9 @@ export function analyze(asset, tf, cs, options = {}) {
       chartPatternConfirmed: chartPatternInfo.confirmed,
       chartPatternNeckline: fmt(chartPatternInfo.neckline),
       chartPatternMeasuredTarget: fmt(chartPatternInfo.measuredTarget),
+      chartPatternTargetDistance: fmt(chartPatternInfo.targetDistance),
+      chartPatternResistanceLine: fmt(chartPatternInfo.resistanceLine),
+      chartPatternSupportLine: chartPatternInfo.supportLine || null,
       chartPatternHeightAtr: chartPatternInfo.heightAtr,
       chartPatternRetest: chartPatternInfo.retest,
       chartPatternContext: chartPatternInfo.context,
@@ -2301,7 +2546,26 @@ export function analyze(asset, tf, cs, options = {}) {
       supplyZone: zones.supply ? { low: fmt(zones.supply.low), high: fmt(zones.supply.high),
                                    distanceAtr: zones.supply.distanceAtr } : null,
       zoneFavor, pullbackConfirmed, volumeConfirmation,
+      zoneTrendlinePattern: zoneTrendline.pattern,
+      zoneTrendlineLabel: zoneTrendline.label,
+      zoneTrendlineDirection: zoneTrendline.direction,
+      zoneTrendlineStatus: zoneTrendline.status,
+      zoneTrendlineConfirmed: zoneTrendline.confirmed,
+      zoneTrendlineZone: zoneTrendline.zone
+        ? { low: fmt(zoneTrendline.zone.low), high: fmt(zoneTrendline.zone.high) } : null,
+      zoneTrendlineProjected: fmt(zoneTrendline.trendline?.projected),
+      fibExtension1272: fmt(zoneTrendline.fibExtension1272),
+      fibExtension1414: fmt(zoneTrendline.fibExtension1414),
+      fibEntryZone: zoneTrendline.fibEntryZone
+        ? { low: fmt(zoneTrendline.fibEntryZone.low), high: fmt(zoneTrendline.fibEntryZone.high) } : null,
+      fibTargetZone: zoneTrendline.fibTargetZone
+        ? { low: fmt(zoneTrendline.fibTargetZone.low), high: fmt(zoneTrendline.fibTargetZone.high) } : null,
+      zoneTrendlineContext: zoneTrendline.context,
       liquidityAbove: fmt(liquidity.above), liquidityBelow: fmt(liquidity.below),
+      liquidityLineLevel: fmt(smc.liquidityLine?.level),
+      liquidityLineSide: smc.liquidityLine?.side || null,
+      liquidityLineType: smc.liquidityLine?.type || null,
+      liquidityLineSwept: Boolean(smc.liquidityLine?.swept),
       liquiditySwept: liquidity.swept,
       stopLossBasis, structuralLevel: fmt(structuralLevel),
       riskAtr: a > 0 ? +(slDist / a).toFixed(2) : null,

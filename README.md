@@ -137,8 +137,13 @@ privado) no Render, o `telegram-vip.js`:
   dependências): sempre na abertura e depois de qualquer fecho (TP3, SL,
   breakeven ou stop protegido) de cada operação,
   o bot manda no canal privado a imagem das velas verdes/vermelhas reais da
-  mesma fonte pública, com zona verde Entry→TP3, zona vermelha Entry→SL,
-  linhas Entry/TP1/TP2/TP3/SL com preços, momento da entrada e legenda com
+  mesma fonte pública, no estilo da referência do Leomonde (23/12/2026):
+  zonas reais de oferta/procura (base+impulso), linha de tendência por
+  swings reais, faixa Entry Short/Long, StopLoss além da zona, Target
+  (TP3) a verde-azulado e extensões Fibonacci 0.786/1/1.272/1.414 só
+  quando há impulso real qualificado na direção e o nível está na
+  janela visível (sem impulso, nenhum nível inventado), linhas
+  TP1/TP2 com preços, momento da entrada e legenda com
   o resultado e aviso de risco — para explicar de onde veio o resultado.
   A foto do fecho leva uma seta bem visível a dizer **COMPLETO**, a apontar
   para o ponto de fecho real. Depois dela sai sempre a imagem final
@@ -356,3 +361,30 @@ erros comuns e FAQ. **Demo primeiro**, aviso PAXG para não copiar
 níveis desalinhados, nunca partilhar palavra-passe e sem promessas de
 resultado. É conteúdo educativo estático: não muda o filtro VIP, a
 frequência de aberturas nem executa ordens.
+
+- **Padrão zona+tendência (23/12/2026):** oferta/procura + linha de
+  tendência + rejeição na vela fechada + espaço até à extensão
+  Fibonacci 1.272, tudo real, conta como gatilho/estrutura confirmado
+  e pode abrir — mas só dentro do filtro de qualidade completo
+  (confiança ≥68, checklist, tendência/HTF, RSI, espaço, exposição,
+  blackout). Em formação não abre; confirmado contra retém. Também
+  AB=CD harmónico (só com reversão confirmada a partir de D), 3 vales
+  (fundo triplo, só com quebra da neckline), quebra de resistência
+  (só com fecho acima dela) e fundo em curva Entry LONG (U arredondado,
+  só com quebra da linha de resistência dos bordos; distância ao alvo
+  = profundidade do fundo, escrita na foto e nas razões, só referência
+  de espaço — TP continua 1:1/1:2/1:3). A foto desenha também a linha
+  de resistência real (topos no mesmo nível ou topo da oferta).
+- **Triângulo ascendente (23/12/2026):** Resistance line plana (2+
+  topos swing no mesmo nível) + Support line ascendente (fundos swing
+  cada vez mais altos) a comprimir, desenhadas a magenta na foto com
+  zigzag entre swings reais. Entry LONG (círculo laranja sobre a
+  Resistance line) só com quebra confirmada — fecho fresco ≥0,08×ATR
+  acima da Resistance line; toque/pavio é só formação e não abre.
+  Target distance = altura inicial do triângulo, com seta vertical até
+  ao objetivo medido (resistência + altura), só referência de espaço —
+  TP continua 1:1/1:2/1:3 e o filtro de qualidade não baixa.
+- **Resultados da semana:** no Admin, semana segunda–domingo
+  (Europe/Lisbon) só das operações fechadas guardadas no journal VIP
+  (ganhámos/perdemos/breakeven e total em R). Sem operações registadas
+  diz isso mesmo — sem números inventados.

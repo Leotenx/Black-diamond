@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   analyze, validateCandles, ema, rsiSeries, atr, macd, adx, supertrend,
   stochastic, cci, bollinger, keltner, donchian, classicPivots,
-  obv, mfi, sessionVwap, BOT_VERSION, classifyBreakoutCandle, detectChartPattern, sessionContext, detectSmartMoney,
+  obv, mfi, sessionVwap, BOT_VERSION, classifyBreakoutCandle, detectChartPattern, sessionContext, detectSmartMoney, detectZoneTrendlinePattern,
 } from './indicators.js';
 
 const candle = (t, c, v = 100, spread = 1) =>
@@ -458,7 +458,17 @@ test('padrão gráfico: fundo duplo, triângulo ascendente e retângulo', () => 
   assert.ok(['double-bottom', 'triple-bottom'].includes(db.pattern), db.pattern);
   const tri = detectChartPattern(
     pathCandles([100, 110, 102, 110, 105, 110, 107, 112.5]), 2);
-  assert.equal(tri.direction, 'bullish', JSON.stringify(tri));
+  assert.equal(tri.pattern, 'ascending-triangle', JSON.stringify(tri));
+  assert.equal(tri.direction, 'bullish');
+  assert.ok(tri.resistanceLine > 109 && tri.supportLine.to.p > tri.supportLine.from.p);
+  assert.ok(Math.abs(tri.measuredTarget - tri.resistanceLine - tri.targetDistance) < 0.01);
+  assert.match(tri.context.join(' '), /Resistance line/);
+  assert.match(tri.context.join(' '), /Support line/);
+  assert.match(tri.context.join(' '), /Entry LONG na quebra/);
+  // Toque na Resistance line sem fecho acima: em formação, não abre.
+  const triForming = detectChartPattern(
+    pathCandles([100, 110, 102, 110, 105, 110, 107, 109]), 2);
+  assert.notEqual(triForming.pattern, 'ascending-triangle');
   const rect = detectChartPattern(
     pathCandles([105, 110, 100, 110, 100, 110, 100, 112.5]), 2);
   assert.equal(rect.direction, 'bullish', JSON.stringify(rect));
@@ -754,4 +764,70 @@ test('Smart Money: sweep -> BOS displacement -> regresso FVG + confirmação', (
   const bear = detectSmartMoney(mirror, 5);
   assert.equal(bear.setup.direction, 'bearish');
   assert.equal(bear.setup.status, 'confirmed');
+});
+
+test('padrão zona+tendência confirmado (oferta, Entry Short) e em formação não confirma', () => {
+  const seg = (a, b, n) => Array.from({ length: n }, (_, i) =>
+    a + (b - a) * (n === 1 ? 0 : i / (n - 1)));
+  const closes = [...seg(114, 108, 20), ...seg(108, 104, 10), ...seg(104, 108, 11),
+    ...seg(108, 98, 15), ...seg(98, 104, 13),
+    104, 103.9, 104.1, 103.95, 102.5, 101.5, 100.8, 100.2, 101.8, 102.8];
+  const cs = closes.map((c, i) => {
+    const o = i ? closes[i - 1] : c;
+    return { t: Date.UTC(2026, 11, 23) + i * 1800000, o,
+             h: Math.max(o, c) + 0.3, l: Math.min(o, c) - 0.3, c };
+  });
+  cs.push({ t: Date.UTC(2026, 11, 23) + 80 * 1800000,
+            o: 103.4, h: 103.9, l: 102.6, c: 103 });
+  const got = detectZoneTrendlinePattern(cs, atr(cs));
+  assert.equal(got.pattern, 'supply-trendline-short');
+  assert.equal(got.confirmed, true);
+  assert.ok(got.fibExtension1272 < 103);
+  // Zonas Fibonacci: entrada 0.618–0.786 acima da zona-alvo 1.272–1.414 (SELL).
+  assert.ok(got.fibEntryZone && got.fibEntryZone.low < got.fibEntryZone.high);
+  assert.ok(got.fibTargetZone && got.fibTargetZone.high < got.fibEntryZone.low);
+  assert.match(got.context.join(' '), /zona de entrada Fibonacci 0\.618–0\.786/);
+  assert.match(got.context.join(' '), /zona-alvo Fibonacci 1\.272–1\.414/);
+  // Sem vela de rejeição (fecha em alta dentro da zona): não confirma.
+  const noRejection = [...cs.slice(0, -1),
+    { ...cs.at(-1), o: 102.8, c: 103.8, h: 104.0, l: 102.6 }];
+  assert.equal(detectZoneTrendlinePattern(noRejection, atr(noRejection)).confirmed, false);
+  const s = analyze('XAUUSD', '30m', cs);
+  assert.equal(s.indicators.zoneTrendlineConfirmed, true);
+  assert.ok(s.indicators.fibEntryZone && s.indicators.fibTargetZone);
+  assert.ok('liquidityLineLevel' in s.indicators && 'liquidityLineSwept' in s.indicators);
+  assert.match(s.indicators.entryTrigger, /padrão confirmado/);
+});
+
+test('AB=CD, 3 vales e quebra de resistência só confirmados', () => {
+  const abcd = detectChartPattern(pathCandles([104, 112, 100, 108, 96, 100]), 2);
+  assert.equal(abcd.pattern, 'ab-cd-bullish', JSON.stringify(abcd));
+  const abcdBear = detectChartPattern(pathCandles([108, 100, 112, 104, 116, 112]), 2);
+  assert.equal(abcdBear.pattern, 'ab-cd-bearish', JSON.stringify(abcdBear));
+  // D sem reversão confirmada: não antecipa.
+  assert.notEqual(detectChartPattern(pathCandles([104, 112, 100, 108, 96, 96.2]), 2).pattern,
+                  'ab-cd-bullish');
+  const valleys = detectChartPattern(pathCandles([112, 102, 111, 102, 111, 102, 113]), 2);
+  assert.equal(valleys.pattern, 'triple-bottom');
+  assert.equal(valleys.label, '3 vales (fundo triplo)');
+  const res = detectChartPattern(pathCandles([100, 110, 104, 110, 102, 112]), 2);
+  assert.equal(res.pattern, 'resistance-breakout', JSON.stringify(res));
+  assert.equal(res.direction, 'bullish');
+  // Toque na resistência sem fecho acima não é quebra.
+  assert.notEqual(detectChartPattern(pathCandles([100, 110, 104, 110, 102, 109]), 2).pattern,
+                  'resistance-breakout');
+});
+
+test('fundo em curva (Entry LONG) só com quebra da resistência; distância ao alvo', () => {
+  const cup = [];
+  for (let i = 0; i < 50; i++) cup.push(110 - 12 * Math.sin(Math.PI * i / 49));
+  const forming = detectChartPattern(pathCandles([110, ...cup.slice(1), 109], 1), 2);
+  assert.notEqual(forming.pattern, 'rounded-bottom'); // sem quebra da resistência
+  const confirmed = detectChartPattern(pathCandles([110, ...cup.slice(1), 112.5], 1), 2);
+  assert.equal(confirmed.direction, 'bullish', JSON.stringify(confirmed));
+  assert.ok(['rounded-bottom', 'cup-and-handle', 'resistance-breakout']
+    .includes(confirmed.pattern), confirmed.pattern);
+  assert.ok(confirmed.targetDistance > 0);
+  assert.ok(Math.abs(confirmed.measuredTarget - confirmed.neckline -
+                     confirmed.targetDistance) < 0.01);
 });

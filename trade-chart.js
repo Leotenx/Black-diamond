@@ -5,8 +5,18 @@
 // sinal, etiquetas BUY (verde, abaixo) / SELL (vermelho, acima) só de
 // operações reais do journal VIP (hora de abertura registada, sem
 // repaint: a etiqueta nunca se move nem é inventada a partir do
-// indicador atual), zona verde de lucro (Entry→TP3), zona vermelha de stop
-// (Entry→SL) e linhas Entry/TP1/TP2/TP3/SL com os preços. Na foto do
+// indicador atual), zonas reais de oferta/procura (base + impulso, sem
+// zona inventada), linha de tendência por swings reais alinhada com a
+// direção, faixa Entry Short/Long, StopLoss, Target (TP3) e extensões
+// Fibonacci 0.786/1/1.272/1.414/2/2.414 (caixa Target entre 2 e 2.414)
+// só quando há impulso real qualificado, triângulo ascendente real
+// (Resistance line plana magenta + Support line ascendente magenta,
+// Entry LONG laranja só na quebra confirmada, Liquidity line amarela
+// (equal highs/lows ou swing real, marcada se varrida), zonas
+// Fibonacci de entrada 0.618–0.786 e alvo 1.272–1.414, e target distance =
+// altura inicial), etiquetas BOS reais (fecho
+// além de swing confirmado) e caixa Entry Short/Long como na referência
+// na direção da operação e o nível cai na janela visível. Na foto do
 // fecho, uma seta bem visível a dizer COMPLETO aponta para o ponto de
 // fecho real (última vela/preço de fecho). Nunca inventa preços: sem
 // velas reais válidas, lança erro e nenhuma foto é enviada.
@@ -76,7 +86,9 @@ const COLORS = {
   white: [245, 245, 250], muted: [170, 165, 190],
   green: [22, 199, 132], greenDark: [10, 92, 62],
   red: [234, 57, 67], redDark: [110, 22, 34],
-  cyan: [80, 200, 255],
+  cyan: [80, 200, 255], teal: [45, 212, 191],
+  zone: [148, 163, 184], fib: [192, 132, 252], entryBox: [244, 114, 182], bos: [56, 189, 248],
+  magenta: [217, 70, 239], orange: [249, 115, 22], liquidity: [250, 204, 21],
   complete: [255, 215, 0], ink: [10, 10, 16],
 };
 
@@ -295,6 +307,246 @@ export function journalMarkers(markers, candles, max = 12) {
   return out.sort((a, b) => a.at - b.at).slice(-max);
 }
 
+// Análise desenhada na foto — só estrutura real das velas passadas:
+// - oferta/procura: base de consolidação (2–5 velas) + impulso >=1,5×ATR
+//   em até 3 velas, invalidada se o fecho atravessar a borda afastada
+//   (mesma regra de detectSupplyDemand em indicators.js, aqui com os
+//   índices da base para desenhar a caixa no sítio certo);
+// - tendência: dois swings reais (k=2) alinhados com a direção
+//   (SELL: máximos descendentes; BUY: mínimos ascendentes);
+// - BOS: fecho além de swing confirmado (k=2), linha do swing até à
+//   vela da quebra com etiqueta BOS; sem quebra real, nenhum BOS.
+// - Fibonacci: extensões 0.786/1/1.272/1.414/2/2.414 do impulso dominante
+//   (extremos reais, >=2,5×ATR, >=4 velas de separação) só quando o
+//   impulso vai na direção da operação. Sem impulso qualificado,
+//   fibonacci=null e nenhum nível é desenhado — nunca inventado.
+export function chartAnalysis(candles, direction = 'BUY') {
+  const cs = Array.isArray(candles) ? candles : [];
+  const empty = { atr: null, demand: null, supply: null, trendline: null, fibonacci: null,
+                  resistance: null, roundedBottom: null, bos: [], ascendingTriangle: null,
+                  liquidityLine: null };
+  if (cs.length < 20) return empty;
+  const trs = cs.slice(1).map((c, i) => Math.max(c.h - c.l,
+    Math.abs(c.h - cs[i].c), Math.abs(c.l - cs[i].c)));
+  const atr = trs.slice(-14).reduce((a, b) => a + b, 0) / Math.min(14, trs.length);
+  if (!(atr > 0)) return empty;
+  const price = cs.at(-1).c;
+
+  let demand = null, supply = null;
+  for (let end = cs.length - 4; end >= Math.max(5, cs.length - 60); end--) {
+    for (let len = 2; len <= 5 && end - len + 1 >= 0; len++) {
+      const base = cs.slice(end - len + 1, end + 1);
+      const hi = Math.max(...base.map((c) => c.h));
+      const lo = Math.min(...base.map((c) => c.l));
+      if (hi - lo > 1.2 * atr) continue;
+      const after = cs.slice(end + 1, end + 4);
+      if (!after.length) continue;
+      const impulseUp = Math.max(...after.map((c) => c.c)) - hi;
+      const impulseDown = lo - Math.min(...after.map((c) => c.c));
+      const since = cs.slice(end + 1);
+      if (impulseUp >= 1.5 * atr && !demand && price > lo &&
+          since.every((c) => c.c > lo - 0.1 * atr)) {
+        demand = { low: lo, high: hi, startIndex: end - len + 1, endIndex: end };
+      }
+      if (impulseDown >= 1.5 * atr && !supply && price < hi &&
+          since.every((c) => c.c < hi + 0.1 * atr)) {
+        supply = { low: lo, high: hi, startIndex: end - len + 1, endIndex: end };
+      }
+    }
+    if (demand && supply) break;
+  }
+
+  const k = 2, swingHi = [], swingLo = [];
+  for (let i = k; i < cs.length - k; i++) {
+    if (cs.slice(i - k, i + k + 1).every((x, j) => j === k ||
+        (j < k ? x.h <= cs[i].h : x.h < cs[i].h))) {
+      swingHi.push({ index: i, price: cs[i].h });
+    }
+    if (cs.slice(i - k, i + k + 1).every((x, j) => j === k ||
+        (j < k ? x.l >= cs[i].l : x.l > cs[i].l))) {
+      swingLo.push({ index: i, price: cs[i].l });
+    }
+  }
+  let trendline = null;
+  const anchors = direction === 'SELL' ? swingHi : swingLo;
+  for (let j = anchors.length - 1; j >= 1 && !trendline; j--) {
+    const b = anchors[j], a = anchors[j - 1];
+    const aligned = direction === 'SELL' ? b.price < a.price : b.price > a.price;
+    if (aligned && b.index - a.index >= 5) {
+      trendline = { from: a, to: b,
+                    slopePerCandle: (b.price - a.price) / (b.index - a.index) };
+    }
+  }
+
+  let fibonacci = null;
+  const win = cs.slice(-50), off = cs.length - win.length;
+  let hiI = 0, loI = 0;
+  win.forEach((c, i) => { if (c.h > win[hiI].h) hiI = i; if (c.l < win[loI].l) loI = i; });
+  const hi = win[hiI].h, lo = win[loI].l, range = hi - lo;
+  const bearishImpulse = hiI < loI;
+  if (range >= 2.5 * atr && Math.abs(hiI - loI) >= 4 &&
+      bearishImpulse === (direction === 'SELL')) {
+    fibonacci = {
+      fromIndex: off + Math.min(hiI, loI), toIndex: off + Math.max(hiI, loI),
+      high: hi, low: lo,
+      levels: [0.618, 0.786, 1, 1.272, 1.414, 2, 2.414].map((f) => ({
+        ratio: f,
+        price: direction === 'SELL' ? hi - range * f : lo + range * f,
+      })),
+    };
+    const lvl = (f) => fibonacci.levels.find((l) => l.ratio === f).price;
+    fibonacci.entryZone = { low: Math.min(lvl(0.618), lvl(0.786)),
+                            high: Math.max(lvl(0.618), lvl(0.786)) };
+    fibonacci.targetZone = { low: Math.min(lvl(1.272), lvl(1.414)),
+                             high: Math.max(lvl(1.272), lvl(1.414)) };
+  }
+
+  // Linha de resistência real: dois topos swing no mesmo nível
+  // (tolerância 0,35×ATR) ou o topo da zona de oferta válida.
+  let resistance = null;
+  for (let j = swingHi.length - 1; j >= 1 && !resistance; j--) {
+    const b = swingHi[j], a = swingHi[j - 1];
+    if (Math.abs(b.price - a.price) <= 0.35 * atr && b.index - a.index >= 5) {
+      resistance = { level: Math.max(a.price, b.price),
+                     fromIndex: a.index, toIndex: b.index };
+    }
+  }
+  if (!resistance && supply) {
+    resistance = { level: supply.high, fromIndex: supply.startIndex, toIndex: supply.endIndex };
+  }
+  // Fundo em curva (Entry LONG): U arredondado com bordos ao mesmo
+  // nível e profundidade >=2×ATR. Distância ao alvo = profundidade.
+  let roundedBottom = null;
+  for (const winLen of [60, 50, 40, 30]) {
+    if (cs.length < winLen) continue;
+    const w = cs.slice(-winLen), off2 = cs.length - winLen;
+    const third = Math.floor(winLen / 3);
+    const left = w.slice(0, third), mid = w.slice(third, 2 * third), right = w.slice(2 * third);
+    const rimL = Math.max(...left.map((c) => c.h));
+    const rimR = Math.max(...right.map((c) => c.h));
+    const bottom = Math.min(...mid.map((c) => c.l));
+    const rim = Math.max(rimL, rimR), depth = rim - bottom;
+    if (depth < 2 * atr || Math.abs(rimL - rimR) > 0.6 * atr) continue;
+    if (mid.filter((c) => Math.abs(c.c - bottom) <= 0.5 * atr).length < 4) continue;
+    roundedBottom = { resistance: rim, bottom, targetDistance: depth,
+                      target: rim + depth, startIndex: off2, endIndex: cs.length - 1 };
+    break;
+  }
+  // BOS reais: primeiro fecho além de um swing já confirmado (k=2).
+  // Cada swing só quebra uma vez; ficam os 2 BOS mais recentes, como
+  // na referência. Sem fecho além do swing não há etiqueta BOS.
+  const bos = [];
+  const brokenHi = new Set(), brokenLo = new Set();
+  for (let i = k + 1; i < cs.length; i++) {
+    for (const sw of swingLo) {
+      if (sw.index + k >= i || brokenLo.has(sw.index)) continue;
+      if (cs[i].c < sw.price && cs[i - 1].c >= sw.price) {
+        brokenLo.add(sw.index);
+        if (!bos.length || Math.abs(bos.at(-1).level - sw.price) > 0.2 * atr ||
+            bos.at(-1).direction !== 'bearish') {
+          bos.push({ direction: 'bearish', level: sw.price,
+                     fromIndex: sw.index, toIndex: i });
+        }
+      }
+    }
+    for (const sw of swingHi) {
+      if (sw.index + k >= i || brokenHi.has(sw.index)) continue;
+      if (cs[i].c > sw.price && cs[i - 1].c <= sw.price) {
+        brokenHi.add(sw.index);
+        if (!bos.length || Math.abs(bos.at(-1).level - sw.price) > 0.2 * atr ||
+            bos.at(-1).direction !== 'bullish') {
+          bos.push({ direction: 'bullish', level: sw.price,
+                     fromIndex: sw.index, toIndex: i });
+        }
+      }
+    }
+  }
+  // Triângulo ascendente real (referência): Resistance line plana
+  // (últimos 2 topos swing no mesmo nível, tolerância 0,35×ATR) +
+  // Support line ascendente (últimos 2 fundos swing cada vez mais
+  // altos) a comprimir. Entry LONG só com quebra confirmada: fecho
+  // fresco >=0,08×ATR acima da Resistance line nas últimas 3 velas.
+  // Target distance = altura inicial (resistência − suporte no início
+  // do padrão); objetivo medido = resistência + altura. Sem estas
+  // peças reais, ascendingTriangle=null e nada é desenhado.
+  let ascendingTriangle = null;
+  if (swingHi.length >= 2 && swingLo.length >= 2) {
+    const [h1, h2] = swingHi.slice(-2), [l1, l2] = swingLo.slice(-2);
+    const startIdx = Math.min(h1.index, l1.index);
+    const span = Math.max(h2.index, l2.index) - startIdx;
+    const resistanceLine = Math.max(h1.price, h2.price);
+    const supportSlope = (l2.price - l1.price) / Math.max(1, l2.index - l1.index);
+    const supportAt = (i) => l1.price + supportSlope * (i - l1.index);
+    const heightStart = resistanceLine - supportAt(startIdx);
+    const heightNow = resistanceLine - supportAt(cs.length - 1);
+    const flatResistance = Math.abs(h2.price - h1.price) <= 0.35 * atr &&
+      Math.abs(h2.price - h1.price) / atr / Math.max(1, h2.index - h1.index) <= 0.02;
+    if (span >= 10 && Math.max(h2.index, l2.index) >= cs.length - 25 &&
+        flatResistance && h2.index - h1.index >= 5 && l2.index - l1.index >= 5 &&
+        supportSlope > 0.02 * atr && l2.price > l1.price + 0.5 * atr &&
+        heightStart >= 0.8 * atr && heightNow > 0 &&
+        heightNow < heightStart - 0.3 * atr) {
+      let breakoutIndex = null;
+      if (price - resistanceLine >= 0.08 * atr) {
+        for (let i = cs.length - 1; i >= Math.max(1, cs.length - 3); i--) {
+          if (cs[i].c - resistanceLine >= 0.08 * atr &&
+              cs[i - 1].c - resistanceLine < 0.08 * atr) { breakoutIndex = i; break; }
+        }
+      }
+      ascendingTriangle = {
+        resistanceLine,
+        resistanceAnchors: [h1, h2],
+        supportLine: { from: l1, to: l2, slopePerCandle: supportSlope },
+        anchors: [...[h1, h2].map((x) => ({ ...x, type: 'hi' })),
+                  ...[l1, l2].map((x) => ({ ...x, type: 'lo' }))]
+          .sort((a, b) => a.index - b.index),
+        targetDistance: heightStart,
+        measuredTarget: resistanceLine + heightStart,
+        breakoutIndex,
+        confirmed: breakoutIndex !== null,
+        status: breakoutIndex !== null ? 'confirmed' : 'forming',
+      };
+    }
+  }
+  // Liquidity line real: equal highs/lows (2 swings no mesmo nível,
+  // tolerância 0,1×ATR) ou swing mais próximo do preço; varrida se
+  // alguma vela depois do swing passou com pavio e fechou de volta.
+  let liquidityLine = null;
+  {
+    const pools = [];
+    for (let a = 0; a < swingHi.length; a++) for (let b = a + 1; b < swingHi.length; b++) {
+      if (Math.abs(swingHi[a].price - swingHi[b].price) <= 0.1 * atr) {
+        pools.push({ side: 'above', type: 'equal-highs',
+                     level: Math.max(swingHi[a].price, swingHi[b].price),
+                     fromIndex: swingHi[a].index, index: swingHi[b].index });
+      }
+    }
+    for (let a = 0; a < swingLo.length; a++) for (let b = a + 1; b < swingLo.length; b++) {
+      if (Math.abs(swingLo[a].price - swingLo[b].price) <= 0.1 * atr) {
+        pools.push({ side: 'below', type: 'equal-lows',
+                     level: Math.min(swingLo[a].price, swingLo[b].price),
+                     fromIndex: swingLo[a].index, index: swingLo[b].index });
+      }
+    }
+    for (const x of swingHi.slice(-4)) pools.push({ side: 'above', type: 'swing', level: x.price, fromIndex: x.index, index: x.index });
+    for (const x of swingLo.slice(-4)) pools.push({ side: 'below', type: 'swing', level: x.price, fromIndex: x.index, index: x.index });
+    for (const pool of pools) {
+      pool.swept = cs.slice(pool.index + 3).some((c) => pool.side === 'above'
+        ? c.h > pool.level + 0.03 * atr && c.c < pool.level
+        : c.l < pool.level - 0.03 * atr && c.c > pool.level);
+      pool.distance = Math.abs(pool.level - price);
+    }
+    const near = pools.filter((x) => x.distance <= 6 * atr);
+    near.sort((a, b) =>
+      (b.swept - a.swept) ||
+      ((b.type.startsWith('equal')) - (a.type.startsWith('equal'))) ||
+      a.distance - b.distance);
+    liquidityLine = near[0] || null;
+  }
+  return { atr, demand, supply, trendline, fibonacci, resistance, roundedBottom,
+           bos: bos.slice(-2), ascendingTriangle, liquidityLine };
+}
+
 function drawDirectionLabel(img, cx, anchorY, direction, plot, placed = []) {
   const buy = direction === 'BUY';
   const color = buy ? COLORS.green : COLORS.red;
@@ -342,12 +594,15 @@ export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
   const lastClose = candles.at(-1).c;
   const nowPrice = num(currentPrice) ?? lastClose;
 
+  const analysis = chartAnalysis(candles, trade.direction);
+  const entryLabel = long ? 'ENTRY LONG' : 'ENTRY SHORT';
   const levels = [
-    { key: 'TP3', label: 'TP3', value: trade.tp3, color: COLORS.green },
+    { key: 'TARGET', label: 'TARGET', value: trade.tp3, color: COLORS.teal },
     { key: 'TP2', label: 'TP2', value: trade.tp2, color: COLORS.green },
     { key: 'TP1', label: 'TP1', value: trade.tp1, color: COLORS.green },
-    { key: 'ENTRY', label: 'ENTRY', value: trade.entry, color: COLORS.goldLight },
-    { key: 'SL', label: 'SL', value: trade.stopLoss, color: COLORS.red },
+    { key: 'ENTRY', label: entryLabel, value: trade.entry,
+      color: long ? COLORS.green : COLORS.red },
+    { key: 'SL', label: 'STOPLOSS', value: trade.stopLoss, color: COLORS.red },
   ];
   let lo = Math.min(...candles.map((c) => c.l), ...levels.map((l) => l.value), nowPrice);
   let hi = Math.max(...candles.map((c) => c.h), ...levels.map((l) => l.value), nowPrice);
@@ -379,7 +634,7 @@ export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
   img.text(nowLabel, CHART_WIDTH - 44 - img.textWidth(nowLabel, 2), 76, COLORS.muted, 2);
 
   // Área do gráfico + etiquetas de preço à direita.
-  const X0 = 54, X1 = 928, Y0 = 126, Y1 = 648;
+  const X0 = 54, X1 = 900, Y0 = 126, Y1 = 648;
   img.rect(X0, Y0, X1, Y1, COLORS.panel);
   const y = (price) => Y0 + (hi - price) / (hi - lo) * (Y1 - Y0);
   for (let i = 0; i <= 6; i++) {
@@ -392,19 +647,36 @@ export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
     img.vline(X0 + i * (X1 - X0) / 6, Y0, Y1, COLORS.grid, { thick: 1, alpha: 0.4 });
   }
 
-  // Zonas: verde Entry→TP3 (lucro), vermelha Entry→SL (stop).
-  img.rect(X0, y(trade.tp3), X1, y(trade.entry), COLORS.green, 0.16);
-  img.rect(X0, y(trade.entry), X1, y(trade.stopLoss), COLORS.red, 0.16);
-  const zoneLabelY = (a, b) => Math.min(y(a), y(b)) + 8;
-  if (Math.abs(y(trade.tp3) - y(trade.entry)) > 30) {
-    img.text('ZONA TP', X0 + 12, zoneLabelY(trade.tp3, trade.entry), COLORS.green, 2);
+  const slotW = (X1 - X0) / candles.length;
+  const candleX = (i) => X0 + slotW * (i + 0.5);
+  // Vela da abertura (para as faixas Entry/Target começarem nela).
+  const createdMs0 = trade.createdAt ? Date.parse(trade.createdAt) : NaN;
+  let entryIdx = -1;
+  if (Number.isFinite(createdMs0)) {
+    candles.forEach((c, i) => { if (c.t !== null && c.t <= createdMs0) entryIdx = i; });
   }
-  if (Math.abs(y(trade.stopLoss) - y(trade.entry)) > 30) {
-    img.text('ZONA SL', X0 + 12, zoneLabelY(trade.entry, trade.stopLoss), COLORS.red, 2);
+  const bandX0 = entryIdx >= 0 ? candleX(entryIdx) : X0 + (X1 - X0) * 0.55;
+
+  // Faixas da operação (como na referência): risco Entry→StopLoss a
+  // vermelho claro, recompensa Entry→Target a verde-azulado, com a
+  // banda do Target (TP2→TP3) mais forte. Só níveis reais da operação.
+  img.rect(bandX0, y(trade.tp3), X1, y(trade.entry), COLORS.teal, 0.15);
+  img.rect(bandX0, y(trade.tp3), X1, y(trade.tp2), COLORS.teal, 0.16);
+  img.rect(bandX0, y(trade.entry), X1, y(trade.stopLoss), COLORS.red, 0.18);
+
+  // Zonas reais de oferta/procura: caixa cinzenta da base até à direita,
+  // só se intersectar a janela visível (nada de zona fora do gráfico).
+  for (const [zone, label] of [[analysis.supply, 'OFERTA'], [analysis.demand, 'PROCURA']]) {
+    if (!zone || zone.high < lo || zone.low > hi) continue;
+    const zx0 = Math.max(X0, candleX(zone.startIndex) - slotW / 2);
+    const zy0 = Math.max(Y0, Math.min(y(zone.high), y(zone.low)));
+    const zy1 = Math.min(Y1, Math.max(y(zone.high), y(zone.low)));
+    img.rect(zx0, zy0, X1, Math.max(zy1, zy0 + 3), COLORS.zone, 0.30);
+    img.frame(zx0, zy0, X1, Math.max(zy1, zy0 + 3), COLORS.zone, 2);
+    if (zy1 - zy0 > 12) img.text(label, Math.max(X0 + 10, zx0 - img.textWidth(label, 2) - 14), zy0 + 2, COLORS.white, 2);
   }
 
   // Velas reais.
-  const slotW = (X1 - X0) / candles.length;
   const bodyW = Math.max(3, Math.floor(slotW * 0.62));
   candles.forEach((c, i) => {
     const cx = X0 + slotW * (i + 0.5);
@@ -416,6 +688,246 @@ export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
              color);
   });
 
+  // Linha de tendência por swings reais + extensão até à última vela
+  // (cortada na janela; sem swings alinhados, nenhuma linha inventada).
+  if (analysis.trendline) {
+    const { from, to, slopePerCandle } = analysis.trendline;
+    const extPrice = to.price + slopePerCandle * (candles.length - 1 - to.index);
+    const extY = Math.max(Y0, Math.min(Y1, y(extPrice)));
+    img.line(candleX(from.index), y(from.price), candleX(to.index), y(to.price),
+             COLORS.white, 3);
+    img.line(candleX(to.index), y(to.price), candleX(candles.length - 1), extY,
+             COLORS.goldLight, 2);
+    img.circle(candleX(from.index), y(from.price), 6, COLORS.white);
+    img.circle(candleX(to.index), y(to.price), 6, COLORS.white);
+  }
+
+  // Fibonacci só com impulso real qualificado; cada nível só se cair
+  // dentro da janela visível (não estica o gráfico nem inventa alvo).
+  if (analysis.fibonacci) {
+    for (const level of analysis.fibonacci.levels) {
+      if (level.price < lo || level.price > hi) continue;
+      const fy = y(level.price);
+      img.hline(X0, X1, fy, COLORS.fib, { thick: 2, dash: 8, alpha: 0.9 });
+      const label = `FIB ${level.ratio.toFixed(3)}`;
+      img.rect(X0 + 8, fy - 10, X0 + 16 + img.textWidth(label, 2), fy + 12, COLORS.panel);
+      img.text(label, X0 + 12, fy - 7, COLORS.fib, 2);
+    }
+  }
+
+
+  // Zonas Fibonacci da referência: entrada 0.618–0.786 (dourada) e
+  // alvo 1.272–1.414 (verde-azulada), só com impulso real qualificado.
+  // Fora da janela, escreve os preços reais na margem sem esticar.
+  if (analysis.fibonacci) {
+    const drawFibZone = (zone, label, color, atTop) => {
+      if (!zone) return;
+      if (zone.high >= lo && zone.low <= hi) {
+        const zy0 = Math.max(Y0, y(zone.high)), zy1 = Math.min(Y1, y(zone.low));
+        const zx0 = Math.max(X0, candleX(analysis.fibonacci.fromIndex));
+        img.rect(zx0, zy0, X1, Math.max(zy1, zy0 + 24), color, 0.28);
+        img.frame(zx0, zy0, X1, Math.max(zy1, zy0 + 24), color, 2);
+        const lx = Math.max(X0 + 8, X1 - img.textWidth(label, 2) - 16);
+        const ly = Math.max(Y0 + 4, Math.min(Y1 - 24, zy0 + 6));
+        img.rect(lx - 5, ly - 4, lx + img.textWidth(label, 2) + 5, ly + 20, COLORS.panel);
+        img.text(label, lx, ly, color, 2);
+      } else {
+        const text = `${label} ${fmt(trade.asset, zone.low)}-${fmt(trade.asset, zone.high)}`;
+        const ly = atTop ? Y0 + 34 : Y1 - 56;
+        const lx = X0 + 170;
+        img.rect(lx - 5, ly - 4, lx + img.textWidth(text, 2) + 5, ly + 20, COLORS.panel);
+        img.frame(lx - 5, ly - 4, lx + img.textWidth(text, 2) + 5, ly + 20, color, 2);
+        img.text(text, lx, ly, color, 2);
+      }
+    };
+    drawFibZone(analysis.fibonacci.entryZone, 'ENTRY FIB 0.618-0.786', COLORS.goldLight, !long);
+    drawFibZone(analysis.fibonacci.targetZone, 'TARGET FIB 1.272-1.414', COLORS.teal, long);
+  }
+
+  // Liquidity line amarela: equal highs/lows ou swing real onde a
+  // liquidez descansa; SWEPT se já foi varrida com pavio + fecho volta.
+  if (analysis.liquidityLine && analysis.liquidityLine.level >= lo &&
+      analysis.liquidityLine.level <= hi) {
+    const ll = analysis.liquidityLine;
+    const ly = y(ll.level);
+    img.hline(candleX(ll.fromIndex), X1, ly, COLORS.liquidity, { thick: 3, dash: 12 });
+    img.circle(candleX(ll.index), ly, 6, COLORS.liquidity, true);
+    const label = `LIQUIDITY LINE${ll.swept ? ' SWEPT' : ''}`;
+    const lx = Math.max(X0 + 8, X1 - img.textWidth(label, 2) - 16);
+    const lyy = Math.max(Y0 + 4, Math.min(Y1 - 24, ly - 28));
+    img.rect(lx - 5, lyy - 4, lx + img.textWidth(label, 2) + 5, lyy + 20, COLORS.panel);
+    img.frame(lx - 5, lyy - 4, lx + img.textWidth(label, 2) + 5, lyy + 20, COLORS.liquidity, 2);
+    img.text(label, lx, lyy, COLORS.liquidity, 2);
+  }
+
+  // Caixa Entry Short/Long como na referência: caixa rosa (SELL) /
+  // verde (BUY) entre Entry e StopLoss, com o nome lá dentro.
+  {
+    const boxW = 300, boxH = 54;
+    const bx1 = Math.max(X0 + boxW + 18, Math.min(X1 - 18, bandX0 - 24));
+    const bx0 = bx1 - boxW;
+    const midY = (y(trade.entry) + y(trade.stopLoss)) / 2;
+    const by0 = Math.max(Y0 + 6, Math.min(Y1 - boxH - 6, midY - boxH / 2));
+    img.rect(bx0, by0, bx1, by0 + boxH, COLORS.panel);
+    img.rect(bx0, by0, bx1, by0 + boxH, long ? COLORS.green : COLORS.entryBox, 0.42);
+    img.frame(bx0, by0, bx1, by0 + boxH, COLORS.white, 3);
+    img.text(entryLabel, bx0 + 22, by0 + 16, COLORS.white, 3);
+  }
+
+
+  // Etiquetas BOS reais: linha horizontal do swing quebrado até à
+  // vela da quebra + caixa BOS, como na referência.
+  for (const b of analysis.bos || []) {
+    if (b.level < lo || b.level > hi) continue;
+    const by = y(b.level);
+    const bx0 = candleX(b.fromIndex), bx1 = candleX(b.toIndex);
+    img.hline(bx0, bx1, by, COLORS.bos, { thick: 3 });
+    img.circle(bx0, by, 5, COLORS.bos, true);
+    const label = 'BOS';
+    const lx = Math.max(X0 + 8, Math.min(X1 - 70, bx0 + 12));
+    const ly = Math.max(Y0 + 4, Math.min(Y1 - 26, by - 28));
+    img.rect(lx - 5, ly - 4, lx + img.textWidth(label, 2) + 5, ly + 20, COLORS.panel);
+    img.frame(lx - 5, ly - 4, lx + img.textWidth(label, 2) + 5, ly + 20, COLORS.bos, 2);
+    img.text(label, lx, ly, COLORS.bos, 2);
+  }
+
+  // Caixa Target Fibonacci entre 2 e 2.414 (referência): só com
+  // impulso real qualificado. Se cair fora da janela, não estica o
+  // gráfico: escreve os preços reais na margem do lado do alvo.
+  if (analysis.fibonacci) {
+    const f2 = analysis.fibonacci.levels.find((l) => l.ratio === 2);
+    const f2414 = analysis.fibonacci.levels.find((l) => l.ratio === 2.414);
+    if (f2 && f2414) {
+      const top = Math.max(f2.price, f2414.price);
+      const bottom = Math.min(f2.price, f2414.price);
+      if (top >= lo && bottom <= hi) {
+        const ty0 = Math.max(Y0, y(top)), ty1 = Math.min(Y1, y(bottom));
+        const tx0 = Math.max(bandX0, X1 - 330);
+        img.rect(tx0, ty0, X1, Math.max(ty1, ty0 + 26), COLORS.zone, 0.38);
+        img.frame(tx0, ty0, X1, Math.max(ty1, ty0 + 26), COLORS.white, 2);
+        const label = 'TARGET FIB 2-2.414';
+        img.text(label, tx0 + 14, Math.min(ty0 + 10, Y1 - 22), COLORS.white, 2);
+      } else {
+        const label = `TARGET FIB 2 ${fmt(trade.asset, f2.price)} / 2.414 ${fmt(trade.asset, f2414.price)}`;
+        const ly = long ? Y0 + 8 : Y1 - 30;
+        const lx = X0 + 170;
+        img.rect(lx - 6, ly - 4, lx + img.textWidth(label, 2) + 6, ly + 20, COLORS.panel);
+        img.frame(lx - 6, ly - 4, lx + img.textWidth(label, 2) + 6, ly + 20, COLORS.fib, 2);
+        img.text(label, lx, ly, COLORS.fib, 2);
+      }
+    }
+  }
+
+  // Linha de resistência real (topos no mesmo nível / topo da oferta).
+  if (analysis.resistance && analysis.resistance.level >= lo &&
+      analysis.resistance.level <= hi) {
+    const ry = y(analysis.resistance.level);
+    img.hline(X0, X1, ry, COLORS.red, { thick: 2, dash: 16, alpha: 0.85 });
+    const label = 'RESISTENCIA';
+    img.rect(X0 + 8, ry - 26, X0 + 16 + img.textWidth(label, 2), ry - 4, COLORS.panel);
+    img.text(label, X0 + 12, ry - 23, COLORS.red, 2);
+  }
+  // Fundo em curva: só em BUY e com U real; resistência dos bordos +
+  // distância ao alvo (profundidade) escrita na foto.
+  if (long && analysis.roundedBottom) {
+    const rb = analysis.roundedBottom;
+    if (rb.resistance >= lo && rb.resistance <= hi) {
+      img.hline(candleX(rb.startIndex), X1, y(rb.resistance), COLORS.goldLight,
+                { thick: 3, dash: 10, alpha: 0.95 });
+    }
+    const label = `FUNDO EM CURVA - DIST ALVO ${fmt(trade.asset, rb.targetDistance)}`;
+    const lx = Math.max(X0 + 10, candleX(rb.startIndex) + 10);
+    const ly = Math.max(Y0 + 6, Math.min(Y1 - 24, y(rb.bottom) - 30));
+    img.rect(lx - 6, ly - 4, lx + img.textWidth(label, 2) + 6, ly + 20, COLORS.panel);
+    img.text(label, lx, ly, COLORS.goldLight, 2);
+  }
+
+  // Triângulo ascendente (referência): Resistance line + Support line
+  // magenta, zigzag tracejado entre swings reais, Entry LONG laranja
+  // só na quebra confirmada e target distance vertical até ao objetivo
+  // medido. Só em BUY e só com o padrão real detetado nas velas.
+  if (long && analysis.ascendingTriangle) {
+    const tri = analysis.ascendingTriangle;
+    const clampY = (v) => Math.max(Y0, Math.min(Y1, v));
+    // Zigzag tracejado branco entre os swings do padrão.
+    for (let i = 1; i < tri.anchors.length; i++) {
+      const a = tri.anchors[i - 1], b = tri.anchors[i];
+      const steps = 24;
+      for (let j = 0; j < steps; j += 2) {
+        img.line(candleX(a.index) + (candleX(b.index) - candleX(a.index)) * j / steps,
+                 clampY(y(a.price) + (y(b.price) - y(a.price)) * j / steps),
+                 candleX(a.index) + (candleX(b.index) - candleX(a.index)) * (j + 1) / steps,
+                 clampY(y(a.price) + (y(b.price) - y(a.price)) * (j + 1) / steps),
+                 COLORS.white, 2);
+      }
+    }
+    // Resistance line plana até à direita.
+    if (tri.resistanceLine >= lo && tri.resistanceLine <= hi) {
+      const ry = y(tri.resistanceLine);
+      img.hline(candleX(tri.resistanceAnchors[0].index), X1, ry, COLORS.magenta, { thick: 4 });
+      const label = 'RESISTANCE LINE';
+      const lx = Math.max(X0 + 8, candleX(tri.resistanceAnchors[0].index));
+      const ly = Math.max(Y0 + 4, ry - 28);
+      img.rect(lx - 5, ly - 4, lx + img.textWidth(label, 2) + 5, ly + 20, COLORS.panel);
+      img.text(label, lx, ly, COLORS.magenta, 2);
+    }
+    // Support line ascendente estendida até ao ápice/direita (cortada).
+    {
+      const { from, to, slopePerCandle } = tri.supportLine;
+      const extPrice = from.price + slopePerCandle * (candles.length - 1 - from.index);
+      img.line(candleX(from.index), clampY(y(from.price)),
+               candleX(candles.length - 1), clampY(y(extPrice)), COLORS.magenta, 4);
+      const label = 'SUPPORT LINE';
+      const lx = Math.max(X0 + 8, Math.min(X1 - img.textWidth(label, 2) - 16,
+                                            candleX(from.index) + 10));
+      const ly = Math.max(Y0 + 4, Math.min(Y1 - 24, clampY(y(from.price)) + 10));
+      img.rect(lx - 5, ly - 4, lx + img.textWidth(label, 2) + 5, ly + 20, COLORS.panel);
+      img.text(label, lx, ly, COLORS.magenta, 2);
+    }
+    if (tri.confirmed) {
+      const bx = candleX(tri.breakoutIndex);
+      const by = clampY(y(tri.resistanceLine));
+      // Target distance: seta vertical da Resistance line ao objetivo
+      // medido (cortada na janela; preço real sempre escrito).
+      const ty = clampY(y(tri.measuredTarget));
+      img.vline(bx, ty, by, COLORS.cyan, { thick: 3 });
+      img.line(bx - 8, ty + 12, bx, ty, COLORS.cyan, 3);
+      img.line(bx + 8, ty + 12, bx, ty, COLORS.cyan, 3);
+      if (tri.measuredTarget >= lo && tri.measuredTarget <= hi) {
+        img.hline(bx, X1, y(tri.measuredTarget), COLORS.cyan, { thick: 3 });
+      }
+      const tLabel = `TARGET DISTANCE ${fmt(trade.asset, tri.targetDistance)} TARGET ${fmt(trade.asset, tri.measuredTarget)}`;
+      const tlx = Math.max(X0 + 8, Math.min(X1 - img.textWidth(tLabel, 2) - 16, bx + 18));
+      const tly = Math.max(Y0 + 4, Math.min(Y1 - 24, ty + 8));
+      img.rect(tlx - 5, tly - 4, tlx + img.textWidth(tLabel, 2) + 5, tly + 20, COLORS.panel);
+      img.frame(tlx - 5, tly - 4, tlx + img.textWidth(tLabel, 2) + 5, tly + 20, COLORS.cyan, 2);
+      img.text(tLabel, tlx, tly, COLORS.cyan, 2);
+      // Entry LONG na quebra: círculo laranja sobre a Resistance line.
+      img.circle(bx, by, 16, COLORS.white, true);
+      img.circle(bx, by, 13, COLORS.orange, true);
+      const eLabel = 'ENTRY LONG';
+      const elx = Math.max(X0 + 8, Math.min(X1 - img.textWidth(eLabel, 2) - 24, bx - img.textWidth(eLabel, 2) - 34));
+      const ely = Math.max(Y0 + 4, Math.min(Y1 - 28, by - 72));
+      img.rect(elx - 8, ely - 5, elx + img.textWidth(eLabel, 2) + 8, ely + 21, COLORS.orange);
+      img.frame(elx - 8, ely - 5, elx + img.textWidth(eLabel, 2) + 8, ely + 21, COLORS.white, 2);
+      img.text(eLabel, elx, ely, COLORS.white, 2);
+    } else {
+      const label = 'TRIANGULO ASCENDENTE EM FORMACAO';
+      const lx = X0 + 170, ly = Y0 + 8;
+      img.rect(lx - 5, ly - 4, lx + img.textWidth(label, 2) + 5, ly + 20, COLORS.panel);
+      img.frame(lx - 5, ly - 4, lx + img.textWidth(label, 2) + 5, ly + 20, COLORS.magenta, 2);
+      img.text(label, lx, ly, COLORS.magenta, 2);
+    }
+  }
+
+  // Etiquetas dentro das faixas, como na referência.
+  const bandLabel = (label, price, color, above) => {
+    const ly = Math.max(Y0 + 4, Math.min(Y1 - 24, y(price) + (above ? -26 : 8)));
+    const lx = Math.max(X0 + 12, Math.min(bandX0 - img.textWidth(label, 2) - 110,
+                                          X1 - img.textWidth(label, 2) - 24));
+    img.rect(lx - 6, ly - 4, lx + img.textWidth(label, 2) + 6, ly + 20, COLORS.panel);
+    img.text(label, lx, ly, color, 2);
+  };
   // Momento da entrada (vela da abertura), se estiver na janela desenhada.
   const createdMs = trade.createdAt ? Date.parse(trade.createdAt) : NaN;
   if (Number.isFinite(createdMs)) {
@@ -512,7 +1024,7 @@ export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
   img.text(footerNote, 54, 698, paxg ? COLORS.red : COLORS.muted, 2);
   if (!paxg) {
     const warn = 'ANALISE EDUCACIONAL - OPERAR ENVOLVE RISCO';
-    img.text(warn, CHART_WIDTH - 44 - img.textWidth(warn, 2), 698, COLORS.gold, 2);
+    img.text(warn, CHART_WIDTH - 110 - img.textWidth(warn, 2), 672, COLORS.gold, 2);
   }
   img.diamond(CHART_WIDTH - 66, 672, 12, COLORS.gold);
 

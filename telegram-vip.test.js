@@ -11,7 +11,7 @@ import {
   createTelegramVip, parseVipChannelId, vipSlotFor, vipAttemptsFor, formatVipSignal, formatChartCaption,
   formatClosedResultCaption, VIP_SLOTS, simulateCandlePath,
   SLOT_WINDOW_MINUTES, assessVipMoment, assessActiveExposure,
-  assessGlobalExposure, assessRiskCooldown, tradeStats, assessConfirmedReversal,
+  assessGlobalExposure, assessRiskCooldown, tradeStats, weeklyTradeStats, assessConfirmedReversal,
   VIP_MIN_CONFIDENCE, VIP_DAILY_LIMIT, VIP_RSI_BUY_MIN, VIP_RSI_BUY_MAX,
   VIP_RSI_SELL_MIN, VIP_RSI_SELL_MAX, VIP_MAX_EMA21_EXTENSION_ATR,
   VIP_MAX_ACTIVE_TRADES, VIP_MAX_ACTIVE_PER_ASSET,
@@ -1497,4 +1497,48 @@ test('qualidade/reversão: fecha com confirmação e contrário só depois do fi
   const texts = bot.calls.filter(c=>c.method==='sendMessage').map(c=>c.payload.text);
   assert.ok(texts.some(t=>/Reversão confirmada/.test(t)));
   assert.ok(texts.some(t=>/SELL/.test(t) && /Entry:/.test(t)));
+});
+
+test('padrão zona+tendência confirmado abre dentro da qualidade; contra retém; qualidade não baixa', () => {
+  const base = { ...fakeSignal('SIG-ZT'), confidenceScore: 68, score: 36,
+    checklistSummary: { favorable: 4, against: 1, neutral: 1 },
+    indicators: { ema9: 2649, ema21: 2645, ema50: 2640, rsi: 55, macdHist: 0.4,
+                  structure: 'Mista / transição (possível CHOCH a vigiar)',
+                  zoneTrendlineConfirmed: true, zoneTrendlineDirection: 'bullish',
+                  zoneTrendlineLabel: 'Procura + linha de tendência (Entry Long)' } };
+  // Sem entryTrigger: o padrão confirmado é o gatilho/estrutura.
+  assert.deepEqual(assessVipMoment(base), { ok: true, reasons: [] });
+  // Em formação não abre por si.
+  const forming = { ...base, indicators: { ...base.indicators,
+    zoneTrendlineConfirmed: false } };
+  assert.equal(assessVipMoment(forming).ok, false);
+  // Confirmado contra retém.
+  const against = { ...base, indicators: { ...base.indicators,
+    zoneTrendlineDirection: 'bearish' } };
+  assert.equal(assessVipMoment(against).ok, false);
+  // Confiança abaixo de 68 continua retida mesmo com padrão confirmado.
+  assert.equal(assessVipMoment({ ...base, confidenceScore: 67, score: 34 }).ok, false);
+});
+
+test('resultados da semana só do journal real, sem inventar', () => {
+  const at = new Date('2026-12-23T12:00:00Z'); // quarta-feira
+  const trades = [
+    { status: 'CLOSED', outcome: 'TP3', result_r: 2, closed_at: '2026-12-21T10:00:00Z' },
+    { status: 'CLOSED', outcome: 'SL', result_r: -1, closed_at: '2026-12-23T10:00:00Z' },
+    { status: 'CLOSED', outcome: 'BE', result_r: 0.33, closed_at: '2026-12-20T10:00:00Z' }, // domingo anterior
+    { status: 'ACTIVE', result_r: 5, closed_at: '2026-12-23T10:00:00Z' },
+    { status: 'CLOSED', outcome: 'SL', result_r: null, closed_at: '2026-12-22T10:00:00Z' },
+  ];
+  const week = weeklyTradeStats(trades, at);
+  assert.equal(week.weekStart, '2026-12-21');
+  assert.equal(week.weekEnd, '2026-12-27');
+  assert.equal(week.closed, 3);
+  assert.equal(week.wins, 1);
+  assert.equal(week.losses, 1);
+  assert.equal(week.withoutResult, 1);
+  assert.equal(week.totalResultR, 1);
+  const empty = weeklyTradeStats([], at);
+  assert.equal(empty.closed, 0);
+  assert.equal(empty.totalResultR, null);
+  assert.match(empty.note, /sem operações fechadas registadas/);
 });
