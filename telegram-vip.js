@@ -750,7 +750,7 @@ export function formatWaitingAlert(trade, outcome, source = null) {
 
 // Legenda da foto do gráfico real (abertura e fecho). Curta, com os níveis
 // reais da operação e aviso de risco — nunca promessa de lucro.
-export function formatChartCaption(trade, outcome = 'OPEN', price = null, source = null, sourceWarning = null) {
+export function formatChartCaption(trade, outcome = 'OPEN', price = null, source = null, sourceWarning = null, observedPrice = null) {
   const entry = trade.entry;
   const sl = trade.stop_loss ?? trade.stopLoss;
   const tp1 = trade.tp1 ?? trade.takeProfit1;
@@ -764,7 +764,7 @@ export function formatChartCaption(trade, outcome = 'OPEN', price = null, source
     : outcome === 'TP3'
       ? 'Resultado: o preço atravessou a zona verde até ao TP3. É daqui que vem o resultado.'
       : outcome === 'BE'
-        ? 'Resultado: TP1 atingido, stop no breakeven e o preço voltou à entrada. Capital protegido.'
+        ? 'Resultado: TP1 validado nas velas, stop no breakeven e o preço voltou à entrada sem atravessar o SL original. Capital protegido.'
         : outcome === 'TRAIL'
           ? 'Resultado: TP2 atingido, stop protegido no TP1 e o preço voltou aí. Lucro parcial protegido.'
           : 'Resultado: o preço voltou à zona vermelha e bateu no SL. Gestão de risco sempre.';
@@ -776,7 +776,10 @@ export function formatChartCaption(trade, outcome = 'OPEN', price = null, source
     `TP2 <b>${fmtPrice(trade.asset, tp2)}</b> · TP3 <b>${fmtPrice(trade.asset, tp3)}</b> · ` +
     `🛑 SL <b>${fmtPrice(trade.asset, sl)}</b>` +
     (Number.isFinite(Number(price)) && price !== null
-      ? ` · Atual <b>${fmtPrice(trade.asset, price)}</b>` : ''),
+      ? ` · Fecho <b>${fmtPrice(trade.asset, price)}</b>` : '') +
+    (Number.isFinite(Number(observedPrice)) && observedPrice !== null &&
+     Number(observedPrice) !== Number(price)
+      ? ` · Atual <b>${fmtPrice(trade.asset, observedPrice)}</b>` : ''),
     source ? `Velas reais: ${esc(source)}` : '',
     (sourceWarning || sourceWarningFor(source || trade.source))
       ? `⚠️ <b>${esc(sourceWarning || PAXG_SOURCE_WARNING)}</b>` : '',
@@ -843,6 +846,70 @@ class VipBotError extends Error {
     this.code = code;
     this.retryAfter = retryAfter;
   }
+}
+
+
+// Reconstrói eventos só por extremos reais das velas (30m), em ordem.
+// Preço pontual nunca cria TP: se a vela não tocou, não houve TP.
+// Ambiguidade na mesma vela resolve contra a operação: se tocou TP e
+// stop, não credita TP; se atravessou o SL original, nunca é BE/TRAIL.
+export function simulateCandlePath(trade, candles, sinceMs = 0) {
+  const long = trade.direction === 'BUY';
+  const entry = Number(trade.entry), originalSl = Number(trade.stop_loss ?? trade.stopLoss);
+  let activeStop = Number.isFinite(Number(trade.active_stop)) && trade.active_stop !== null
+    ? Number(trade.active_stop) : originalSl;
+  const tpHit = [1,2,3].map((n) => Boolean(Number(trade[`tp${n}_hit`])));
+  let breakeven = Boolean(Number(trade.breakeven_hit)) && tpHit[0];
+  let trailing = Boolean(Number(trade.trailing_hit)) && tpHit[1];
+  if (!breakeven && !trailing) activeStop = originalSl;
+  else if (trailing) activeStop = Number(trade.tp1);
+  else if (breakeven) activeStop = entry;
+  const events = [];
+  let favorableExtreme = null, adverseExtreme = null, lastCandleAt = null;
+  const touchesFav = (extreme, level) => long ? extreme >= level : extreme <= level;
+  const touchesAdv = (extreme, level) => long ? extreme <= level : extreme >= level;
+  const sorted = [...(candles || [])]
+    .filter((c) => [c?.t,c?.o,c?.h,c?.l,c?.c].every((v) => Number.isFinite(Number(v))))
+    .map((c) => ({t:Number(c.t),o:Number(c.o),h:Number(c.h),l:Number(c.l),c:Number(c.c)}))
+    .filter((c) => c.t + 30*60000 > sinceMs)
+    .sort((a,b) => a.t-b.t);
+  for (const c of sorted) {
+    lastCandleAt = c.t + 30*60000;
+    const fav = long ? c.h : c.l;
+    const adv = long ? c.l : c.h;
+    favorableExtreme = favorableExtreme === null ? fav :
+      (long ? Math.max(favorableExtreme,fav) : Math.min(favorableExtreme,fav));
+    adverseExtreme = adverseExtreme === null ? adv :
+      (long ? Math.min(adverseExtreme,adv) : Math.max(adverseExtreme,adv));
+    const nextTp = [1,2,3].find((n) => !tpHit[n-1]);
+    const favTouched = nextTp ? touchesFav(fav, Number(trade[`tp${nextTp}`])) : false;
+    if (touchesAdv(adv, activeStop)) {
+      const beyondOriginal = touchesAdv(adv, originalSl);
+      const gapOpen = touchesAdv(c.o, originalSl);
+      const outcome = beyondOriginal ? 'SL' : trailing ? 'TRAIL' : breakeven ? 'BE' : 'SL';
+      return { events, terminal: { outcome,
+        triggerPrice: gapOpen ? c.o : beyondOriginal ? originalSl : activeStop,
+        observedPrice: adv, gapThroughStop: gapOpen,
+        crossedOriginalSl: beyondOriginal, at: c.t },
+        favorableExtreme, adverseExtreme, lastCandleAt, tpHit, activeStop, breakeven, trailing };
+    }
+    if (favTouched) {
+      for (const n of [1,2,3]) {
+        if (tpHit[n-1] || !touchesFav(fav, Number(trade[`tp${n}`]))) continue;
+        // Sequencial: só credita se anteriores já estavam/ficaram validados.
+        if (n > 1 && !tpHit[n-2]) break;
+        tpHit[n-1] = true;
+        events.push({ type:'TP', level:n, triggerPrice:Number(trade[`tp${n}`]), at:c.t });
+        if (n === 1) { activeStop = entry; breakeven = true; }
+        if (n === 2) { activeStop = Number(trade.tp1); trailing = true; }
+        if (n === 3) return { events, terminal:{ outcome:'TP3',
+          triggerPrice:Number(trade.tp3), observedPrice:fav, at:c.t },
+          favorableExtreme, adverseExtreme, lastCandleAt, tpHit, activeStop, breakeven, trailing };
+      }
+    }
+  }
+  return { events, terminal:null, favorableExtreme, adverseExtreme,
+           lastCandleAt, tpHit, activeStop, breakeven, trailing };
 }
 
 export function createTelegramVip(options = {}) {
@@ -922,7 +989,7 @@ export function createTelegramVip(options = {}) {
           'trailing_hit INTEGER DEFAULT 0', 'outcome TEXT',
           'result_r REAL', 'closed_price REAL', 'cost_r REAL', 'net_result_r REAL',
           'max_favorable_r REAL DEFAULT 0', 'max_adverse_r REAL DEFAULT 0',
-          'source TEXT',
+          'source TEXT', 'last_monitor_at TEXT', 'last_monitor_price REAL',
         ]) {
           await q(`ALTER TABLE telegram_vip_trades ADD COLUMN ${col}`).catch(() => {});
         }
@@ -1048,7 +1115,7 @@ export function createTelegramVip(options = {}) {
   // velas falhar — quem chama decide (abertura: regista e segue; fecho:
   // liberta a reclamação e tenta no próximo ciclo). Sem velas reais,
   // nenhuma foto sai (nunca gráfico inventado).
-  async function sendChartPhoto(trade, outcome, price = null, preset = null) {
+  async function sendChartPhoto(trade, outcome, price = null, preset = null, observedPrice = null) {
     if (!chartEnabled) return false;
     let candles = preset?.candles || null;
     let source = preset?.source || trade.source || null;
@@ -1076,7 +1143,7 @@ export function createTelegramVip(options = {}) {
                                       markers });
     const fields = {
       chat_id: Number(channelId),
-      caption: formatChartCaption(trade, outcome, price, source, sourceWarning),
+      caption: formatChartCaption(trade, outcome, price, source, sourceWarning, observedPrice),
       parse_mode: 'HTML',
     };
     if (trade.message_id) {
@@ -1276,7 +1343,7 @@ export function createTelegramVip(options = {}) {
                       signal.takeProfit2, signal.takeProfit3].map(Number);
       let chartPosted = false;
       if (levels.every(Number.isFinite) && ['BUY', 'SELL'].includes(signal.direction)) {
-        const nowIso = nowFn().toISOString();
+        const nowIso = at.toISOString();
         const createdAt = signal.createdAt && Number.isFinite(Date.parse(signal.createdAt))
           ? signal.createdAt : nowIso;
         const trade = {
@@ -1391,7 +1458,7 @@ export function createTelegramVip(options = {}) {
   // libertada e o monitor tenta outra vez no ciclo seguinte — a operação
   // já fechada com chart_sent=0 ou result_image_sent=0 volta a ser
   // apanhada. Devolve quantas mensagens saíram nesta chamada.
-  async function closeTrade(trade, outcome, price = null) {
+  async function closeTrade(trade, outcome, price = null, opts = {}) {
     let sent = 0;
     if (!Number(trade.close_notified)) {
       await claimAndSend(trade, 'close_notified', formatWaitingAlert(trade, outcome));
@@ -1400,8 +1467,14 @@ export function createTelegramVip(options = {}) {
     const nowIso = nowFn().toISOString();
     // Resultado em R ponderado por parciais em terços: TP1=1R, TP2=2R,
     // TP3=3R; BE fecha o resto a 0R, TRAIL a 1R, SL a -1R.
+    const riskDist0 = Math.abs(Number(trade.entry) - Number(trade.stop_loss));
+    const actualFinalR = riskDist0 > 0 && Number.isFinite(Number(price)) && price !== null
+      ? (trade.direction === 'BUY' ? Number(price) - Number(trade.entry)
+                                   : Number(trade.entry) - Number(price)) / riskDist0
+      : null;
     const finalR = outcome === 'TP3' ? 3 : outcome === 'TRAIL' ? 1
-      : outcome === 'BE' ? 0 : -1;
+      : outcome === 'BE' ? 0
+      : opts.gapThroughStop && actualFinalR !== null ? Math.min(-1, actualFinalR) : -1;
     let resultR = 0, remaining = 1;
     if (Number(trade.tp1_hit)) { resultR += 1 / 3; remaining -= 1 / 3; }
     if (Number(trade.tp2_hit)) { resultR += 2 / 3; remaining -= 1 / 3; }
@@ -1446,7 +1519,7 @@ export function createTelegramVip(options = {}) {
         await q('UPDATE telegram_vip_trades SET chart_sent=1, updated_at=? WHERE signal_id=?',
                 [nowFn().toISOString(), trade.signal_id]);
         try {
-          if (await sendChartPhoto(trade, outcome, price)) {
+          if (await sendChartPhoto(trade, outcome, price, null, opts.observedPrice ?? null)) {
             trade.chart_sent = 1;
             sent++;
           } else {
@@ -1569,70 +1642,150 @@ export function createTelegramVip(options = {}) {
             continue;
           }
           const info = prices[`${trade.asset}|${sourceClassFor(trade.source) || 'auto'}`];
-          if (!info || info.closed || info.error) continue; // mercado fechado/fonte falhou
+          if (!info || info.closed || info.error) continue;
           const price = info.price;
           const long = trade.direction === 'BUY';
-          // Journal: excursão favorável/adversa em R (só registo).
           const riskDist = Math.abs(Number(trade.entry) - Number(trade.stop_loss));
-          if (riskDist > 0) {
-            const moveR = (long ? price - Number(trade.entry)
-                                : Number(trade.entry) - price) / riskDist;
-            const mfe = Math.max(Number(trade.max_favorable_r) || 0, moveR);
-            const mae = Math.min(Number(trade.max_adverse_r) || 0, moveR);
-            if (mfe !== Number(trade.max_favorable_r) || mae !== Number(trade.max_adverse_r)) {
-              trade.max_favorable_r = +mfe.toFixed(2);
-              trade.max_adverse_r = +mae.toFixed(2);
-              await q(`UPDATE telegram_vip_trades SET max_favorable_r=?,
-                         max_adverse_r=?, updated_at=? WHERE signal_id=?`,
-                      [trade.max_favorable_r, trade.max_adverse_r,
-                       nowFn().toISOString(), trade.signal_id]).catch(() => {});
+          const createdMs = Date.parse(trade.created_at || '') || 0;
+          const lastMonitorMs = Date.parse(trade.last_monitor_at || '') || 0;
+          // Reprocessa a vela atual (extremos atualizam ao minuto);
+          // flags impedem duplicar TP já validado.
+          const sinceMs = Math.max(createdMs, lastMonitorMs ? lastMonitorMs - 30*60000 : 0);
+          let path = null;
+          if (typeof getCandles === 'function') {
+            // Verdade do journal: TP/SL só por high/low reais das velas
+            // 30m da mesma fonte, em sequência. Preço pontual sozinho
+            // nunca cria TP1/GANHAMOS (bug BTC SELL 45222→47327).
+            try {
+              const r = await getCandles(trade.asset, '30m', trade.source || null,
+                { allowStale:false, purpose:'monitor' });
+              const candles = r?.candles || r;
+              const gotClass = sourceClassFor(r?.source);
+              const wantClass = sourceClassFor(trade.source);
+              if (wantClass && gotClass && wantClass !== gotClass) {
+                throw new Error(`fonte das velas (${r.source}) difere da operação (${trade.source})`);
+              }
+              if (!Array.isArray(candles) || !candles.length) throw new Error('sem velas reais');
+              const lastT = Math.max(...candles.map((c) => Number(c.t) || 0));
+              if (lastT && at.getTime() - lastT > 2*60*60000) throw new Error('velas desatualizadas');
+              if (!lastMonitorMs) {
+                // Primeira monitorização / estado herdado: reconstrói
+                // desde a abertura sem confiar em tp*_hit/active_stop.
+                // Corrige TP falso antes de fechar/resultar.
+                const fresh = { ...trade, tp1_hit:0, tp2_hit:0, tp3_hit:0,
+                  breakeven_hit:0, trailing_hit:0, active_stop:trade.stop_loss };
+                path = simulateCandlePath(fresh, candles, createdMs);
+                const stored = [1,2,3].map((n)=>Boolean(Number(trade[`tp${n}_hit`])));
+                if (stored.some((v,i)=>v && !path.tpHit[i])) {
+                  logError(`journal corrigido (${trade.asset}): TP guardado sem toque nas velas foi retirado.`);
+                }
+                for (const n of [1,2,3]) trade[`tp${n}_hit`] = path.tpHit[n-1] ? 1 : 0;
+                trade.breakeven_hit = path.breakeven ? 1 : 0;
+                trade.trailing_hit = path.trailing ? 1 : 0;
+                trade.active_stop = path.activeStop;
+                await q(`UPDATE telegram_vip_trades SET tp1_hit=?,tp2_hit=?,tp3_hit=?,
+                           breakeven_hit=?,trailing_hit=?,active_stop=?,updated_at=?
+                          WHERE signal_id=?`,
+                        [trade.tp1_hit,trade.tp2_hit,trade.tp3_hit,trade.breakeven_hit,
+                         trade.trailing_hit,trade.active_stop,nowFn().toISOString(),trade.signal_id])
+                  .catch(()=>{});
+                // Não reenvia TP que já tinha saído; envia só os novos.
+                path.events = path.events.filter((ev)=>!stored[ev.level-1]);
+              } else {
+                path = simulateCandlePath(trade, candles, sinceMs);
+              }
+            } catch (e) {
+              logError(`sem validação por velas (${trade.asset}); nenhum TP/SL creditado neste ciclo: ${e.message}`);
+              continue;
+            }
+          } else {
+            // Sem fonte de velas (testes/legado): segmento pontual, mas
+            // atravessar SL original nunca vira BE/TRAIL.
+            const beyondOriginal = long ? price <= Number(trade.stop_loss)
+                                        : price >= Number(trade.stop_loss);
+            const activeStop0 = Number.isFinite(Number(trade.active_stop)) && trade.active_stop !== null
+              ? Number(trade.active_stop) : Number(trade.stop_loss);
+            const hitStop = long ? price <= activeStop0 : price >= activeStop0;
+            path = { events:[], favorableExtreme:price, adverseExtreme:price,
+              lastCandleAt:at.getTime(), terminal:null };
+            if (hitStop) {
+              path.terminal = { outcome: beyondOriginal ? 'SL'
+                  : Number(trade.trailing_hit) ? 'TRAIL'
+                  : Number(trade.breakeven_hit) ? 'BE' : 'SL',
+                triggerPrice: beyondOriginal ? Number(trade.stop_loss) : activeStop0,
+                observedPrice: price, crossedOriginalSl:beyondOriginal };
+            } else {
+              for (const n of [1,2,3]) {
+                if (Number(trade[`tp${n}_hit`])) continue;
+                const hit = long ? price >= Number(trade[`tp${n}`])
+                                 : price <= Number(trade[`tp${n}`]);
+                if (!hit) break;
+                path.events.push({type:'TP',level:n,triggerPrice:Number(trade[`tp${n}`])});
+                if (n===3) path.terminal={outcome:'TP3',triggerPrice:Number(trade.tp3),observedPrice:price};
+              }
             }
           }
-          const activeStop = Number.isFinite(Number(trade.active_stop)) &&
-            trade.active_stop !== null ? Number(trade.active_stop)
-            : Number(trade.stop_loss);
-          const hitSl = long ? price <= activeStop : price >= activeStop;
-          if (hitSl) {
-            // Só é BE/TRAIL se a gestão 5.0 moveu mesmo o stop
-            // (breakeven_hit/trailing_hit); operação antiga com TP1 mas
-            // stop original continua a fechar como SL.
-            const outcome = Number(trade.trailing_hit) ? 'TRAIL'
-              : Number(trade.breakeven_hit) ? 'BE' : 'SL';
-            await q('UPDATE telegram_vip_trades SET outcome=? WHERE signal_id=?',
-                    [outcome, trade.signal_id]).catch(() => {});
-            trade.outcome = outcome;
-            await claimAndSend(trade, 'sl_hit',
-              outcome === 'SL' ? formatSlAlert(trade, price, info.source)
-                               : formatProtectedAlert(trade, outcome, price, info.source));
-            alerts++;
-            alerts += await closeTrade(trade, outcome, price);
-            continue;
+          // Excursões só dos extremos validados.
+          if (riskDist > 0 && path.favorableExtreme !== null) {
+            const favR = (long ? path.favorableExtreme - Number(trade.entry)
+                               : Number(trade.entry) - path.favorableExtreme) / riskDist;
+            const advR = (long ? path.adverseExtreme - Number(trade.entry)
+                               : Number(trade.entry) - path.adverseExtreme) / riskDist;
+            trade.max_favorable_r = +Math.max(Number(trade.max_favorable_r)||0, favR).toFixed(2);
+            trade.max_adverse_r = +Math.min(Number(trade.max_adverse_r)||0, advR).toFixed(2);
+            await q(`UPDATE telegram_vip_trades SET max_favorable_r=?,
+                       max_adverse_r=?, updated_at=? WHERE signal_id=?`,
+                    [trade.max_favorable_r, trade.max_adverse_r,
+                     nowFn().toISOString(), trade.signal_id]).catch(() => {});
           }
-          for (const level of [1, 2, 3]) {
-            if (Number(trade[`tp${level}_hit`])) continue;
-            const target = Number(trade[`tp${level}`]);
-            const hit = long ? price >= target : price <= target;
-            if (!hit) break; // níveis são sequenciais
-            await claimAndSend(trade, `tp${level}_hit`, formatTpAlert(trade, level, price, info.source));
+          for (const ev of path.events) {
+            await claimAndSend(trade, `tp${ev.level}_hit`,
+              formatTpAlert(trade, ev.level, ev.triggerPrice, info.source));
             alerts++;
-            if (level === 1) {
-              trade.active_stop = Number(trade.entry);
+            if (ev.level === 1) {
+              trade.active_stop = Number(trade.entry); trade.breakeven_hit = 1;
               await q(`UPDATE telegram_vip_trades SET active_stop=?,
                          breakeven_hit=1, updated_at=? WHERE signal_id=?`,
-                      [trade.active_stop, nowFn().toISOString(), trade.signal_id])
-                .catch(() => {});
-            } else if (level === 2) {
-              trade.active_stop = Number(trade.tp1);
+                      [trade.active_stop, nowFn().toISOString(), trade.signal_id]).catch(()=>{});
+            } else if (ev.level === 2) {
+              trade.active_stop = Number(trade.tp1); trade.trailing_hit = 1;
               await q(`UPDATE telegram_vip_trades SET active_stop=?,
                          trailing_hit=1, updated_at=? WHERE signal_id=?`,
-                      [trade.active_stop, nowFn().toISOString(), trade.signal_id])
-                .catch(() => {});
+                      [trade.active_stop, nowFn().toISOString(), trade.signal_id]).catch(()=>{});
             }
-            log(`TP${level} atingido: ${trade.asset} ${trade.direction} entry ${trade.entry} (preço ${price}).`);
-            if (level === 3) {
-              alerts += await closeTrade(trade, 'TP3', price);
-            }
+            log(`TP${ev.level} validado nas velas: ${trade.asset} ${trade.direction} entry ${trade.entry}.`);
           }
+          if (path.terminal) {
+            const term = path.terminal;
+            if (term.outcome !== 'TP3') {
+              await q('UPDATE telegram_vip_trades SET outcome=? WHERE signal_id=?',
+                      [term.outcome, trade.signal_id]).catch(()=>{});
+              trade.outcome = term.outcome;
+              await claimAndSend(trade, 'sl_hit',
+                term.outcome === 'SL'
+                  ? formatSlAlert(trade, term.observedPrice, info.source)
+                  : formatProtectedAlert(trade, term.outcome, term.observedPrice, info.source));
+              alerts++;
+            }
+            alerts += await closeTrade(trade, term.outcome, term.triggerPrice,
+              { observedPrice: Math.abs(Number(price)-Number(term.triggerPrice)) >
+                    Math.abs(Number(term.observedPrice)-Number(term.triggerPrice))
+                    ? price : term.observedPrice,
+                gapThroughStop: Boolean(term.gapThroughStop) });
+            continue;
+          }
+          // Preço pontual além do SL original mas velas não confirmam:
+          // inconsistência de fonte/escala — não inventar fecho nem TP.
+          const spotBeyondOriginal = long ? price <= Number(trade.stop_loss)
+                                          : price >= Number(trade.stop_loss);
+          if (spotBeyondOriginal && typeof getCandles === 'function') {
+            logError(`preço pontual ${price} além do SL original sem toque nas velas (${trade.asset}); aguardo validação, sem creditar TP/BE.`);
+            continue;
+          }
+          await q(`UPDATE telegram_vip_trades SET last_monitor_at=?,
+                     last_monitor_price=?, updated_at=? WHERE signal_id=?`,
+                  [new Date(path.lastCandleAt || at.getTime()).toISOString(), price,
+                   nowFn().toISOString(), trade.signal_id]).catch(()=>{});
         } catch (e) {
           // Um aviso falhado não trava as outras operações nem o servidor;
           // o nível foi libertado e tenta outra vez no próximo ciclo.

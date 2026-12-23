@@ -5,7 +5,10 @@ import { readFileSync } from 'node:fs';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const start = html.indexOf('id="aprendizagem"');
 const end = html.indexOf('id="noticias"', start);
-const section = html.slice(start, end);
+const basic = html.slice(start, end);
+const advanced = readFileSync(new URL('./aprendizagem-avancada.html', import.meta.url), 'utf8');
+const section = basic + advanced;
+const server = readFileSync(new URL('./server.js', import.meta.url), 'utf8');
 
 test('aba Aprendizagem para principiantes está ligada na navegação', () => {
   assert.ok(start > 0 && end > start, 'secção Aprendizagem existe antes de Notícias');
@@ -76,4 +79,34 @@ test('Aprendizagem ensina copiar no momento certo e resumo para quem já sabe', 
   assert.match(section, /Tarde demais/);
   assert.match(section, /Resumo rápido para quem já sabe/);
   assert.doesNotMatch(section, /lucro garantido|ganho certo|sem risco|dinheiro fácil/i);
+});
+
+test('gate real: básica grátis no HTML, avançada só VIP autenticado no servidor', () => {
+  assert.match(basic, /O que é a BLACK DIAMOND/);
+  assert.match(basic, /checklist de 30 segundos/);
+  assert.match(basic, /Aprendizagem avançada — só VIP/);
+  // Conteúdo avançado não pode estar escondido no HTML público.
+  for (const marker of ['Lotes: quanto vale', 'Mapa do MetaTrader 5',
+    'Copiar no momento certo', '1.00 lote = 100 onças', 'diagrama de aprendizagem']) {
+    assert.equal(basic.includes(marker), false, marker + ' vazou para o público');
+    assert.equal(advanced.includes(marker), true, marker + ' falta no avançado');
+  }
+  assert.match(server, /\/api\/aprendizagem-avancada/);
+  assert.match(server, /Aprendizagem avançada é só para VIP autenticado/);
+  assert.match(server, /u\.role!=='VIP'&&u\.role!=='ADMIN'/);
+  assert.match(server, /Cache-Control','no-store'/);
+  // Ficheiro avançado não é estático público.
+  assert.doesNotMatch(server, /'\/aprendizagem-avancada\.html'/);
+});
+
+test('live fixes: anchor header, diagrama móvel e etiquetas anti-sobreposição', () => {
+  assert.match(html, /scroll-margin-top:118px/);
+  assert.match(html, /scroll-margin-top:168px/);
+  assert.match(advanced, /font-size="10">Negociação/);
+  assert.match(advanced, /font-size="10">Definições/);
+  assert.match(html, /Anti-sobreposição/);
+  assert.match(html, /Etiquetas históricas BUY\/SELL/);
+  const chart = readFileSync(new URL('./trade-chart.js', import.meta.url), 'utf8');
+  assert.match(chart, /placedLabels/);
+  assert.match(chart, /ETIQUETAS HISTORICAS DO JOURNAL/);
 });

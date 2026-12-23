@@ -73,6 +73,11 @@ async function user(req){const t=(req.headers.cookie||'').match(/bd_session=([^;
   await q("UPDATE users SET role='ADMIN' WHERE id=?",[u.id]);u.role='ADMIN'}
  return u}
 const pub=u=>u&&({id:u.id,name:u.name,email:u.email,role:u.role,status:u.status});
+// Cartão público nunca leva Entry/SL/TP (nem no JSON): níveis só na
+// resposta de /api/unlock, depois de login e dentro do limite do plano.
+const publicSignal=sig=>{if(!sig||sig.unavailable)return sig;
+ const{entry,stopLoss,takeProfit1,takeProfit2,takeProfit3,...rest}=sig;
+ return{...rest,levelsLocked:true}};
 const limit=u=>u.role==='VIP'||u.role==='ADMIN'?15:2;
 async function usedToday(u){const rows=await q('SELECT COUNT(*) n FROM unlocks WHERE user_id=? AND day=?',[u.id,day()]);return Number(rows[0]?.n||0)}
 
@@ -130,9 +135,9 @@ async function vipSignal(asset,tf){
 }
 // Velas reais (mesma fonte pública) para a foto do gráfico de cada
 // operação VIP, na abertura e depois do fecho (TP3/SL).
-async function vipCandles(asset,tf,preferredSource=null){
+async function vipCandles(asset,tf,preferredSource=null,opts={}){
  const{candles:cs,source,sourceClass,sourceWarning}=await candles(asset,tf,
-  {allowStale:true,sourceClass:sourceClassFor(preferredSource)});
+  {allowStale:opts.allowStale!==false,sourceClass:sourceClassFor(preferredSource)});
  return{candles:cs.slice(-80),source,sourceClass,sourceWarning};
 }
 // Preço real atual (fecho da vela 30m atual, mesmas fontes públicas) para os
@@ -179,7 +184,16 @@ export const server=http.createServer(async(req,res)=>{
    const vipInviteLink=u&&(u.role==='VIP'||u.role==='ADMIN')?await telegramVip.getInviteForUser(u.id):null;
    return json(res,200,{user:pub(u),usedToday:u?await usedToday(u):0,limit:u?limit(u):2,
     vipInviteLink,vipChannelConfigured:telegramVip.enabled})}
-  if(p==='/api/market'){return json(res,200,{version:BOT_VERSION,signals:await signals(),at:new Date().toISOString()})}
+  if(p==='/api/aprendizagem-avancada'){
+   const u=await user(req);
+   res.setHeader('Cache-Control','no-store');
+   if(!u)return json(res,401,{error:'Faz login primeiro. Aprendizagem avançada é só para VIP autenticado.'});
+   if(u.role!=='VIP'&&u.role!=='ADMIN')
+    return json(res,403,{error:'Aprendizagem avançada só para VIP. A parte básica é grátis.'});
+   const fp=path.join(root,'aprendizagem-avancada.html');
+   if(!fs.existsSync(fp))return json(res,503,{error:'Aprendizagem avançada indisponível neste momento.'});
+   return json(res,200,{html:fs.readFileSync(fp,'utf8')})}
+  if(p==='/api/market'){return json(res,200,{version:BOT_VERSION,signals:(await signals()).map(publicSignal),at:new Date().toISOString()})}
   if(p==='/api/news'){const[news,calendar]=await Promise.all([newsService.getNews(),newsService.getCalendar()]);return json(res,200,{version:BOT_VERSION,news,calendar,at:new Date().toISOString()})}
   // Radar/briefing/plano (22 dez): só XAU/BTC, dados reais do motor +
   // notícias/calendário reais. Sem capital/risco do utilizador, o plano
@@ -188,14 +202,17 @@ export const server=http.createServer(async(req,res)=>{
    const now=Date.now();
    return json(res,200,{version:BOT_VERSION,at:new Date(now).toISOString(),
     radar:buildRadar(all,news,calendar,now),briefing:buildMacroBriefing(news,calendar,now),
-    plans:all.filter(x=>!x.unavailable).map(x=>buildOperationalPlan(x,{calendar,now}))})}
-  if(p==='/api/plan'&&req.method==='POST'){const{signalId,capital,riskPct}=await body(req);
-   const cap=Number(capital),risk=Number(riskPct);
+    plans:all.filter(x=>!x.unavailable).map(x=>buildOperationalPlan(x,{calendar,now,revealLevels:false}))})}
+  if(p==='/api/plan'&&req.method==='POST'){const{signalId,capital,riskPct,eurUsd}=await body(req);
+   const cap=Number(capital),risk=Number(riskPct),fx=Number(eurUsd);
    if(!(cap>0)||!(risk>0)||risk>100)return json(res,400,{error:'Indica capital (>0) e risco por operação em % (0–100).'});
-   const[all,calendar]=await Promise.all([signals(),newsService.getCalendar()]);
+   if(!(fx>0.2&&fx<5))return json(res,400,{error:'Indica a cotação EUR/USD atual (ex.: 1.05) para converter o risco em euros.'});
+   const[all,calendar,u]=await Promise.all([signals(),newsService.getCalendar(),user(req)]);
    const sig=all.find(x=>x.id===signalId);
    if(!sig)return json(res,404,{error:'Sinal já não está ativo. Atualiza a página.'});
-   return json(res,200,{version:BOT_VERSION,plan:buildOperationalPlan(sig,{capital:cap,riskPct:risk,calendar,now:Date.now()})})}
+   // Níveis do plano só para quem já desbloqueou este sinal.
+   const unlocked=u?Boolean((await q('SELECT 1 AS x FROM unlocks WHERE user_id=? AND signal_id=?',[u.id,signalId]))[0]):false;
+   return json(res,200,{version:BOT_VERSION,plan:buildOperationalPlan(sig,{capital:cap,riskPct:risk,eurUsd:fx,calendar,now:Date.now(),revealLevels:unlocked})})}
   if(p==='/api/unlock'&&req.method==='POST'){const u=await user(req);if(!u)return json(res,401,{error:'Faz login primeiro.'});
    const{signalId}=await body(req);
    const already=(await q('SELECT 1 AS x FROM unlocks WHERE user_id=? AND signal_id=?',[u.id,signalId]))[0];

@@ -37,7 +37,26 @@ export function relevanceScore(s) {
   const room = s.direction === 'BUY' ? ind.roomToResistanceAtr : ind.roomToSupportAtr;
   if (num(room) !== null) score += room >= 0.8 ? 5 : room < 0.35 ? -10 : 0;
   if (ind.entryTrigger) score += 5;
-  return round(score, 1);
+  // Escala fechada 0–100: bónus não podem criar um score impossível
+  // nem ser lidos como probabilidade.
+  return round(Math.max(0, Math.min(100, score)), 1);
+}
+
+export function setupBlockers(s, calendar, now = Date.now()) {
+  if (!s || s.unavailable) return ['dados indisponíveis'];
+  const ind = s.indicators || {};
+  const fav = s.checklistSummary?.favorable ?? 0;
+  const against = s.checklistSummary?.against ?? 0;
+  const ev = nextEvent(calendar, now);
+  const blockers = [];
+  if (s.confidenceScore < 62) blockers.push(`confiança ${s.confidenceScore} abaixo do mínimo 62`);
+  if (fav < 3) blockers.push(`checklist só ${fav}/6 a favor (mínimo 3/6)`);
+  if (against > 2) blockers.push(`checklist ${against} contra (máximo 2)`);
+  if (!ind.entryTrigger) blockers.push('sem gatilho de entrada confirmado');
+  if (ev && Math.abs(Date.parse(ev.at) - now) <= 30 * 60e3)
+    blockers.push(`blackout de notícia USD: ${ev.title}`);
+  if (s.sourceWarning) blockers.push('fonte com desvio face à corretora');
+  return blockers;
 }
 
 export function buildRadar(signals, news, calendar, now = Date.now()) {
@@ -70,9 +89,10 @@ export function buildRadar(signals, news, calendar, now = Date.now()) {
         structuralLevel: ind.structuralLevel ?? null,
         entryTrigger: ind.entryTrigger ?? null,
       },
-      invalidation: ind.structuralLevel != null
-        ? `Nível estrutural ${ind.structuralLevel}; o SL do plano (${s.stopLoss}) é a invalidação operacional que dispara primeiro`
-        : `SL do plano em ${s.stopLoss} (${ind.stopLossBasis || 'ATR'}); sem nível estrutural mais próximo identificado`,
+      // Radar é público: nunca expor Entry/SL/TP bloqueados. A
+      // invalidação exata só aparece depois de desbloquear o sinal.
+      invalidation: 'Invalidação exata e SL só depois de desbloquear o sinal; vigiar suporte/resistência e perda do gatilho.',
+      blockers: setupBlockers(s, calendar, now),
       source: s.source || null, sourceWarning: s.sourceWarning || null,
       news: rel.map((n) => ({ title: n.title, source: n.source, url: n.url, publishedAt: n.publishedAt })),
     };
@@ -90,8 +110,15 @@ export function buildRadar(signals, news, calendar, now = Date.now()) {
 
   return {
     scope: 'Só XAU/USD e BTC/USD (30m/1h/4h). Não há 5 ativos: o radar ordena os setups reais dos dois ativos.',
-    // Top 5 setups (ativo+timeframe), não 5 ativos inventados.
-    top: setups.slice(0, 5),
+    // Top 5 setups elegíveis (ativo+timeframe), não 5 ativos
+    // inventados. Setups bloqueados ficam separados, nunca no topo.
+    top: setups.filter((x) => !x.blockers.length).slice(0, 5),
+    excluded: setups.filter((x) => x.blockers.length).map((x) => ({
+      asset: x.asset, assetLabel: x.assetLabel, timeframe: x.timeframe,
+      direction: x.direction, confidenceScore: x.confidenceScore,
+      relevance: x.relevance, blockers: x.blockers,
+      sourceWarning: x.sourceWarning,
+    })),
     unavailable: usable.filter((s) => s.unavailable)
       .map((s) => ({ asset: s.asset, timeframe: s.timeframe, error: s.error || 'indisponível' })),
     relativeStrength,
@@ -103,7 +130,12 @@ const GEO = /\b(war|geopolit|tariff|sanction|oil|opec|middle east|ukraine|russia
 const CORP = /\b(earnings|etf|sec\b|regulation|exchange|halving|institutional|treasury company)\b/i;
 
 export function buildMacroBriefing(news, calendar, now = Date.now()) {
-  const items = news?.items || [];
+  const seenTitles = new Set();
+  const items = (news?.items || []).filter((n) => {
+    const key = String(n.title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!key || seenTitles.has(key)) return false;
+    seenTitles.add(key); return true;
+  });
   const events = (calendar?.upcoming || []).slice(0, 10).map((e) => ({
     event: e.title, at: e.at,
     // Hora de Lisboa (utilizador em Portugal), não Brasília da foto.
@@ -126,6 +158,9 @@ export function buildMacroBriefing(news, calendar, now = Date.now()) {
     sectorNote: 'Resultados corporativos B3 não se aplicam: o BLACK DIAMOND só cobre XAU/USD e BTC/USD.',
     events,
     calendarUnavailable: Boolean(calendar?.unavailable),
+    calendarStale: Boolean(calendar?.stale),
+    calendarUpdatedAt: calendar?.updatedAt || null,
+    calendarError: calendar?.error || null,
     calendarSource: calendar?.source || null,
     newsUnavailable: Boolean(news?.unavailable),
     sourcesOk: news?.sourcesOk || [], sourcesFailed: news?.sourcesFailed || [],
@@ -143,7 +178,7 @@ export function buildMacroBriefing(news, calendar, now = Date.now()) {
 // Plano operacional de um cartão real. capital/riskPct só se o
 // utilizador os der; sem eles, tamanho fica fórmula, sem valores.
 export function buildOperationalPlan(signal, options = {}) {
-  const { capital = null, riskPct = null, calendar = null, now = Date.now() } = options;
+  const { capital = null, riskPct = null, eurUsd = null, calendar = null, now = Date.now(), revealLevels = false } = options;
   if (!signal || signal.unavailable || !ASSETS.includes(signal.asset)) {
     return { available: false, asset: signal?.asset || null,
       recommendation: 'Não operar: sem dados reais deste ativo/timeframe neste momento.' };
@@ -154,25 +189,41 @@ export function buildOperationalPlan(signal, options = {}) {
   const ev = nextEvent(calendar, now);
   const blackout = ev && Math.abs(Date.parse(ev.at) - now) <= 30 * 60e3 ? ev : null;
 
-  const blockers = [];
-  if (signal.confidenceScore < 62) blockers.push(`confiança ${signal.confidenceScore} abaixo do mínimo 62`);
-  if (fav < 3) blockers.push(`checklist só ${fav}/6 a favor (mínimo 3/6)`);
-  if (against > 2) blockers.push(`checklist ${against} contra (máximo 2)`);
-  if (!ind.entryTrigger) blockers.push('sem gatilho de entrada confirmado');
-  if (blackout) blockers.push(`blackout de notícia USD: ${blackout.title}`);
-  if (signal.sourceWarning) blockers.push(`fonte com desvio: ${signal.sourceWarning}`);
+  const blockers = setupBlockers(signal, calendar, now);
 
   const riskDist = Math.abs(signal.entry - signal.stopLoss);
-  let position = { formula: 'unidades = (capital × risco%) ÷ |Entry − SL|',
-    capital: num(capital), riskPct: num(riskPct),
-    riskAmount: null, units: null, notional: null,
-    note: 'Sem capital/risco dados pelo utilizador não calculamos tamanho. Unidades = onças (XAU) ou BTC; converter para lotes exige o tamanho de contrato da corretora — não inventamos.' };
+  const contractSize = signal.asset === 'XAUUSD' ? 100 : 1; // contrato comum; corretora manda
+  const minLot = 0.01, lotStep = 0.01;
+  let position = { formula: 'risco USD = capital € × risco% × EUR/USD; lote = risco USD ÷ (distância SL × contrato)',
+    capital: num(capital), riskPct: num(riskPct), eurUsd: num(eurUsd),
+    riskAmount: null, riskAmountUsd: null, units: null, lot: null,
+    rawLot: null, minLot, lotStep, belowMinimum: false,
+    actualRiskAmount: null, notional: null, notionalUsd: null,
+    note: 'Indica capital, risco % e cotação EUR/USD atual para converter o risco em euros para o ativo cotado em dólar. Sem isso não calculamos lote.' };
   if (num(capital) > 0 && num(riskPct) > 0 && riskPct <= 100 && riskDist > 0) {
     const riskAmount = capital * riskPct / 100;
-    const units = riskAmount / riskDist;
-    position = { ...position, riskAmount: round(riskAmount),
-      units: round(units, 6), notional: round(units * signal.entry),
-      note: 'Unidades = onças (XAU) ou BTC ao risco definido. Confirmar tamanho de contrato/lote mínimo na corretora antes de abrir; spread/slippage reais podem aumentar a perda além do risco planeado.' };
+    if (num(eurUsd) > 0) {
+      const riskAmountUsd = riskAmount * eurUsd;
+      const units = riskAmountUsd / riskDist;
+      const rawLot = units / contractSize;
+      // Arredondar sempre para baixo ao passo comum 0.01: arredondar
+      // para cima ultrapassaria o risco escolhido.
+      const lot = Math.floor((rawLot + 1e-12) / lotStep) * lotStep;
+      const belowMinimum = lot < minLot;
+      const actualRiskUsd = belowMinimum ? minLot * contractSize * riskDist
+        : lot * contractSize * riskDist;
+      position = { ...position, riskAmount: round(riskAmount),
+        riskAmountUsd: round(riskAmountUsd), units: round(units, 6),
+        rawLot: round(rawLot, 6), lot: belowMinimum ? null : round(lot, 2),
+        belowMinimum, actualRiskAmount: round(actualRiskUsd / eurUsd),
+        notionalUsd: belowMinimum ? null : round(lot * contractSize * signal.entry),
+        notional: belowMinimum ? null : round(lot * contractSize * signal.entry / eurUsd),
+        note: belowMinimum
+          ? `Lote calculado abaixo do mínimo comum 0.01: não abrir. Com 0.01 o risco seria ≈${round(actualRiskUsd / eurUsd)} €, acima dos ${round(riskAmount)} € escolhidos. Confirmar contrato/lote mínimo na corretora.`
+          : 'Lote arredondado para baixo ao passo 0.01 (contrato comum XAU 100 onças / BTC 1 BTC). Confirmar contrato, lote mínimo/passo e spread na corretora; slippage pode aumentar a perda.' };
+    } else {
+      position = { ...position, riskAmount: round(riskAmount) };
+    }
   }
 
   return {
@@ -184,14 +235,21 @@ export function buildOperationalPlan(signal, options = {}) {
       ...(signal.reasons || []).slice(0, 4),
     ],
     entryCondition: ind.entryTrigger
-      ? `Gatilho confirmado: ${ind.entryTrigger}. Entrada de referência ${signal.entry} só com o filtro completo a passar.`
+      ? `Gatilho confirmado: ${ind.entryTrigger}.${revealLevels ? ` Entrada de referência ${signal.entry}.` : ' Entry exata só depois de desbloquear.'}`
       : 'Aguardar gatilho confirmado (rompimento forte, pullback+reteste, padrão/Smart Money confirmado). Sem gatilho, não entrar.',
-    invalidation: ind.structuralLevel != null
-      ? `Nível estrutural ${ind.structuralLevel}; stop técnico operacional em ${signal.stopLoss} (base ${ind.stopLossBasis || 'ATR'}) — é ele que invalida primeiro.`
-      : `Stop técnico em ${signal.stopLoss} (base ${ind.stopLossBasis || 'ATR'}); sem nível estrutural identificado.`,
-    entry: signal.entry, stopLoss: signal.stopLoss,
-    targets: { tp1: signal.takeProfit1, tp2: signal.takeProfit2, tp3: signal.takeProfit3 },
-    riskReward: signal.riskReward, riskDistance: round(riskDist, signal.asset === 'BTCUSD' ? 1 : 2),
+    invalidation: revealLevels
+      ? (ind.structuralLevel != null
+        ? `Nível estrutural ${ind.structuralLevel}; stop técnico operacional em ${signal.stopLoss} (base ${ind.stopLossBasis || 'ATR'}) — é ele que invalida primeiro.`
+        : `Stop técnico em ${signal.stopLoss} (base ${ind.stopLossBasis || 'ATR'}); sem nível estrutural identificado.`)
+      : 'SL/invalidação exatos só depois de desbloquear o sinal.',
+    levelsLocked: !revealLevels,
+    entry: revealLevels ? signal.entry : null,
+    stopLoss: revealLevels ? signal.stopLoss : null,
+    targets: revealLevels
+      ? { tp1: signal.takeProfit1, tp2: signal.takeProfit2, tp3: signal.takeProfit3 }
+      : { tp1: null, tp2: null, tp3: null },
+    riskReward: signal.riskReward,
+    riskDistance: revealLevels ? round(riskDist, signal.asset === 'BTCUSD' ? 1 : 2) : null,
     position,
     cancelIf: [
       'Preço fechar além do nível de invalidação/SL antes da entrada',

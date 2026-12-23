@@ -91,3 +91,25 @@ test('server: newsService instanciado antes do VIP e de /api/news', () => {
   assert.ok(created < server.indexOf('newsService.getBlackout'), 'antes do blackout VIP');
   assert.ok(created < server.indexOf('newsService.getNews()'), 'antes de /api/news');
 });
+
+test('calendário: semana seguinte entra, dedupe e stale sem inventar', async () => {
+  let fail = false;
+  const svc = createNewsService({
+    fetchImpl: async (url) => {
+      if (fail) throw new Error('429');
+      const ev = String(url).includes('nextweek')
+        ? [{ title: 'FOMC', country: 'USD', impact: 'High', date: '2026-12-24T19:00:00.000Z' }]
+        : [{ title: 'CPI', country: 'USD', impact: 'High', date: '2026-12-17T13:30:00.000Z' },
+           { title: 'CPI', country: 'USD', impact: 'High', date: '2026-12-17T13:30:00.000Z' }];
+      return { ok: true, text: async () => JSON.stringify(ev) };
+    },
+    feeds: [{ source: 'X', url: 'https://example.com/rss' }],
+  });
+  const cal = await svc.getCalendar(new Date('2026-12-17T08:00:00Z'));
+  assert.deepEqual(cal.events.map(e => e.title), ['CPI', 'FOMC']);
+  fail = true;
+  const stale = await svc.getCalendar(new Date('2026-12-17T20:00:00Z'));
+  assert.equal(stale.stale, true);
+  assert.equal(stale.unavailable, false);
+  assert.equal(stale.events.length, 2);
+});

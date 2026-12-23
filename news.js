@@ -17,6 +17,7 @@ export const NEWS_FEEDS = [
   { source: 'Federal Reserve', url: 'https://www.federalreserve.gov/feeds/press_monetary.xml' },
 ];
 export const CALENDAR_URL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
+export const CALENDAR_NEXT_URL = 'https://nfs.faireconomy.media/ff_calendar_nextweek.json';
 export const NEWS_CACHE_MS = 5 * 60e3;
 export const CALENDAR_CACHE_MS = 6 * 3600e3;
 export const BLACKOUT_MINUTES = 30;
@@ -117,7 +118,7 @@ export function newsBlackout(events, at = new Date()) {
 export function createNewsService(options = {}) {
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   const feeds = options.feeds || NEWS_FEEDS;
-  const calendarUrl = options.calendarUrl || CALENDAR_URL;
+  const calendarUrls = options.calendarUrls || (options.calendarUrl ? [options.calendarUrl] : [CALENDAR_URL, CALENDAR_NEXT_URL]);
   let newsCache = null, calendarCache = null;
 
   async function fetchText(url) {
@@ -140,11 +141,12 @@ export function createNewsService(options = {}) {
         items.push(...r.value); sourcesOk.push(feeds[i].source);
       } else sourcesFailed.push(feeds[i].source);
     });
-    const seen = new Set();
+    const seenUrls = new Set(), seenTitles = new Set();
     const deduped = items.filter((item) => {
-      const key = item.url.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key); return true;
+      const urlKey = item.url.toLowerCase();
+      const titleKey = item.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (seenUrls.has(urlKey) || (titleKey && seenTitles.has(titleKey))) return false;
+      seenUrls.add(urlKey); if (titleKey) seenTitles.add(titleKey); return true;
     }).sort((a, b) => Date.parse(b.publishedAt || 0) - Date.parse(a.publishedAt || 0))
       .slice(0, 40);
     const data = {
@@ -160,23 +162,43 @@ export function createNewsService(options = {}) {
   async function getCalendar(at = new Date()) {
     const now = at instanceof Date ? at.getTime() : Number(at);
     if (calendarCache && now - calendarCache.at < CALENDAR_CACHE_MS) {
-      return calendarCache.data;
+      return { ...calendarCache.data,
+        upcoming: upcomingHighImpactUsd(calendarCache.data.events, new Date(now)) };
     }
-    try {
-      const text = await fetchText(calendarUrl);
-      const events = parseCalendar(JSON.parse(text));
-      const data = { events, upcoming: upcomingHighImpactUsd(events, new Date(now)),
-                     updatedAt: new Date(now).toISOString(), unavailable: false,
-                     source: 'Forex Factory / Fair Economy (gratuito, não oficial)' };
+    // Semana atual + seguinte: no fim de semana a semana atual pode já
+    // não ter eventos próximos. Uma fonte a falhar não apaga a outra;
+    // dedupe por hora+título+moeda.
+    const settled = await Promise.allSettled(calendarUrls.map(async (url) =>
+      parseCalendar(JSON.parse(await fetchText(url)))));
+    const merged = [], seen = new Set(), errors = [];
+    settled.forEach((r) => {
+      if (r.status !== 'fulfilled') { errors.push(r.reason?.message || 'erro'); return; }
+      for (const e of r.value) {
+        const key = `${e.at}|${e.currency}|${e.title.toLowerCase()}`;
+        if (!seen.has(key)) { seen.add(key); merged.push(e); }
+      }
+    });
+    merged.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    if (merged.length || settled.some((r) => r.status === 'fulfilled')) {
+      const data = { events: merged,
+        upcoming: upcomingHighImpactUsd(merged, new Date(now)),
+        updatedAt: new Date(now).toISOString(), unavailable: false, stale: false,
+        partial: errors.length > 0, error: errors.join('; ') || null,
+        source: 'Forex Factory / Fair Economy (gratuito, não oficial)' };
       calendarCache = { at: now, data };
       return data;
-    } catch (e) {
-      // Sem calendário fiável neste momento: aba mostra indisponível e
-      // o blackout não bloqueia com eventos inventados.
-      return { events: [], upcoming: [], updatedAt: new Date(now).toISOString(),
-               unavailable: true, error: e.message,
-               source: 'Forex Factory / Fair Economy (gratuito, não oficial)' };
     }
+    // Refresh falhou mas há cache anterior: mostrar como desatualizado,
+    // nunca como atual nem inventar eventos. Blackout continua a usar
+    // só eventos reais guardados e a UI assinala stale.
+    if (calendarCache) {
+      return { ...calendarCache.data, stale: true,
+        upcoming: upcomingHighImpactUsd(calendarCache.data.events, new Date(now)),
+        error: errors.join('; ') || 'refresh falhou' };
+    }
+    return { events: [], upcoming: [], updatedAt: new Date(now).toISOString(),
+             unavailable: true, stale: false, error: errors.join('; ') || 'indisponível',
+             source: 'Forex Factory / Fair Economy (gratuito, não oficial)' };
   }
 
   async function getBlackout(at = new Date()) {

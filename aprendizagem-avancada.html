@@ -1,0 +1,233 @@
+<div class="learn-advanced">
+<p class="ok"><b>Aprendizagem avançada VIP:</b> lotes, MetaTrader 5 completo, momento certo, risco, erros e FAQ.</p>
+<details open><summary>VIP 1. Lotes: quanto vale cada movimento, em dólar e em euro</summary>
+<p>O <b>lote (volume)</b> é o tamanho da operação. Não é “quantidade de dinheiro investido”: é a quantidade do ativo que controlas. Lote maior faz cada movimento do preço valer mais — para ganhar <b>e</b> para perder. Os valores abaixo usam os contratos mais comuns; <b>variam por corretora</b>, por isso confirma sempre na especificação do símbolo (ver fim desta secção).</p>
+<h3>Ouro XAUUSD — contrato comum: 1.00 lote = 100 onças</h3>
+<div class="scrollx"><table>
+<tr><th>Lote</th><th>Equivale a</th><th>Preço anda 0,10</th><th>Preço anda 1,00</th><th>Preço anda 10,00</th></tr>
+<tr><td><b>0.01</b></td><td>1 onça</td><td>±0,10 $</td><td>±1 $</td><td>±10 $</td></tr>
+<tr><td>0.02</td><td>2 onças</td><td>±0,20 $</td><td>±2 $</td><td>±20 $</td></tr>
+<tr><td>0.05</td><td>5 onças</td><td>±0,50 $</td><td>±5 $</td><td>±50 $</td></tr>
+<tr><td><b>0.10</b></td><td>10 onças</td><td>±1 $</td><td>±10 $</td><td>±100 $</td></tr>
+<tr><td>0.50</td><td>50 onças</td><td>±5 $</td><td>±50 $</td><td>±500 $</td></tr>
+<tr><td><b>1.00</b></td><td>100 onças</td><td>±10 $</td><td>±100 $</td><td>±1.000 $</td></tr>
+</table></div>
+<p>Exemplo de risco no ouro: se o SL estiver a <b>15,00</b> de distância da Entry, com <b>0.01</b> perdes cerca de <b>15 $</b> se bater o SL; com <b>0.10</b> perdes cerca de <b>150 $</b>. O sinal é o mesmo — o lote é que muda o tamanho do tombo.</p>
+<h3>Bitcoin BTCUSD — contrato comum: 1.00 lote = 1 BTC</h3>
+<div class="scrollx"><table>
+<tr><th>Lote</th><th>Equivale a</th><th>Preço anda 10</th><th>Preço anda 100</th><th>Preço anda 1.000</th></tr>
+<tr><td><b>0.01</b></td><td>0,01 BTC</td><td>±0,10 $</td><td>±1 $</td><td>±10 $</td></tr>
+<tr><td>0.05</td><td>0,05 BTC</td><td>±0,50 $</td><td>±5 $</td><td>±50 $</td></tr>
+<tr><td><b>0.10</b></td><td>0,10 BTC</td><td>±1 $</td><td>±10 $</td><td>±100 $</td></tr>
+<tr><td>0.50</td><td>0,50 BTC</td><td>±5 $</td><td>±50 $</td><td>±500 $</td></tr>
+<tr><td><b>1.00</b></td><td>1 BTC</td><td>±10 $</td><td>±100 $</td><td>±1.000 $</td></tr>
+</table></div>
+<p>Exemplo de risco no BTC: se o SL estiver a <b>700</b> de distância da Entry, com <b>0.01</b> perdes cerca de <b>7 $</b>; com <b>0.10</b>, cerca de <b>70 $</b>.</p>
+<p class="formula"><b>Fórmula rápida do risco:</b><br>Ouro: risco $ ≈ distância até ao SL × lote × 100<br>BTC: risco $ ≈ distância até ao SL × lote × 1<br><span class="muted">(com os contratos comuns acima; spread e slippage somam um pouco)</span></p>
+<h3>E em euros?</h3>
+<p>Se a tua conta for em euros, o resultado em dólar é convertido pela corretora à taxa do momento. Conta simples: <b>valor em € ≈ valor em $ ÷ cotação EUR/USD</b>. Exemplo só para aprender, com EUR/USD a 1,05: 1 $ ≈ 0,95 € · 10 $ ≈ 9,52 € · 15 $ ≈ 14,29 € · 100 $ ≈ 95,24 € · 150 $ ≈ 142,86 €. A taxa muda todos os dias e a corretora pode aplicar a sua conversão.</p>
+<h3>Margem: quanto fica “reservado”</h3>
+<p>A margem é o valor que a corretora reserva enquanto a posição está aberta; depende da alavancagem da conta. Exemplos ilustrativos: ouro a 3.600 com 0.01 lote controla 1 onça ≈ 3.600 $; com alavancagem 1:30, a margem ronda <b>120 $</b>. BTC a 45.000 com 0.01 lote controla ≈ 450 $; a 1:30, a margem ronda <b>15 $</b>. Preço e alavancagem diferentes = margem diferente. Margem pequena não significa risco pequeno: quem manda no risco é o lote e a distância ao SL.</p>
+<p class="warn"><b>Confirma na tua corretora:</b> no computador, botão direito no símbolo em “Observação do Mercado/Market Watch” → “Especificação/Specification”; no telemóvel, toca no símbolo e procura as propriedades. Vê <b>tamanho do contrato (contract size)</b>, volume mínimo/máximo, passo do lote e valor do tick. Se o contrato do BTC não for 1 BTC por lote, as tabelas mudam na mesma proporção.</p>
+</details>
+<details open><summary>VIP 2. Mapa do MetaTrader 5: onde está cada coisa</summary>
+<p>Os diagramas abaixo são desenhos próprios da BLACK DIAMOND para aprenderes a orientação — não são capturas reais e os nomes podem variar por idioma/corretora. A lógica é sempre a mesma: <b>lista de símbolos, gráfico, janela de ordem, posições abertas e histórico</b>.</p>
+<figure>
+<svg viewBox="0 0 900 540" role="img" aria-label="Diagrama do MetaTrader 5 no computador: lista de símbolos, gráfico com botões BUY e SELL, posições abertas e histórico">
+<rect x="5" y="5" width="890" height="530" rx="10" fill="#111" stroke="#6b5518"/>
+<rect x="5" y="5" width="890" height="38" rx="10" fill="#1c1608"/>
+<text x="20" y="30" fill="#d4af37" font-family="sans-serif" font-size="17" font-weight="bold">MetaTrader 5 — conta DEMO</text>
+<text x="880" y="30" fill="#b8ad8f" font-family="sans-serif" font-size="13" text-anchor="end">diagrama de aprendizagem</text>
+<rect x="15" y="55" width="210" height="330" fill="#161616" stroke="#444"/>
+<text x="25" y="80" fill="#f5f0e1" font-family="sans-serif" font-size="14" font-weight="bold">Observação do Mercado</text>
+<text x="25" y="100" fill="#b8ad8f" font-family="sans-serif" font-size="12">Market Watch — símbolos</text>
+<rect x="20" y="112" width="200" height="42" fill="#241c08" stroke="#d4af37"/>
+<text x="30" y="131" fill="#fff" font-family="sans-serif" font-size="15" font-weight="bold">XAUUSD</text>
+<text x="30" y="149" fill="#b8ad8f" font-family="sans-serif" font-size="12">ouro · Bid/Ask</text>
+<rect x="20" y="162" width="200" height="42" fill="#1a1a1a" stroke="#444"/>
+<text x="30" y="181" fill="#fff" font-family="sans-serif" font-size="15" font-weight="bold">BTCUSD</text>
+<text x="30" y="199" fill="#b8ad8f" font-family="sans-serif" font-size="12">Bitcoin · Bid/Ask</text>
+<text x="25" y="232" fill="#b8ad8f" font-family="sans-serif" font-size="12">Botão direito no símbolo:</text>
+<text x="25" y="250" fill="#b8ad8f" font-family="sans-serif" font-size="12">gráfico, nova ordem,</text>
+<text x="25" y="268" fill="#b8ad8f" font-family="sans-serif" font-size="12">especificação do contrato</text>
+<circle cx="205" cy="70" r="13" fill="#d4af37"/><text x="205" y="75" fill="#000" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">1</text>
+<rect x="235" y="55" width="650" height="330" fill="#0a0a0a" stroke="#444"/>
+<text x="250" y="80" fill="#f5f0e1" font-family="sans-serif" font-size="14" font-weight="bold">Gráfico XAUUSD · 30m / 1h / 4h</text>
+<rect x="250" y="92" width="86" height="34" rx="5" fill="#c62828"/>
+<text x="293" y="114" fill="#fff" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">SELL</text>
+<rect x="340" y="92" width="64" height="34" rx="5" fill="#222" stroke="#888"/>
+<text x="372" y="114" fill="#fff" font-family="sans-serif" font-size="14" text-anchor="middle">0.01</text>
+<rect x="408" y="92" width="86" height="34" rx="5" fill="#1e7d46"/>
+<text x="451" y="114" fill="#fff" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">BUY</text>
+<text x="505" y="114" fill="#b8ad8f" font-family="sans-serif" font-size="12">One Click: só usar depois de dominar a janela de ordem</text>
+<polyline points="260,330 330,290 390,310 460,240 530,262 600,200 670,222 740,160 830,185" fill="none" stroke="#d4af37" stroke-width="3"/>
+<g stroke-width="7"><line x1="330" y1="272" x2="330" y2="306" stroke="#37d67a"/><line x1="460" y1="222" x2="460" y2="258" stroke="#37d67a"/><line x1="600" y1="184" x2="600" y2="218" stroke="#ff5252"/><line x1="740" y1="142" x2="740" y2="178" stroke="#37d67a"/></g>
+<rect x="292" y="318" width="76" height="26" rx="5" fill="#1e7d46"/><text x="330" y="336" fill="#fff" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">BUY ▲</text>
+<rect x="562" y="140" width="80" height="26" rx="5" fill="#c62828"/><text x="602" y="158" fill="#fff" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">SELL ▼</text>
+<circle cx="862" cy="70" r="13" fill="#d4af37"/><text x="862" y="75" fill="#000" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">2</text>
+<rect x="15" y="395" width="870" height="128" fill="#141414" stroke="#444"/>
+<rect x="25" y="405" width="120" height="32" rx="5" fill="#d4af37"/><text x="85" y="426" fill="#000" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">Trade</text>
+<rect x="152" y="405" width="130" height="32" rx="5" fill="#222" stroke="#666"/><text x="217" y="426" fill="#f5f0e1" font-family="sans-serif" font-size="14" text-anchor="middle">Exposição</text>
+<rect x="289" y="405" width="130" height="32" rx="5" fill="#222" stroke="#d4af37"/><text x="354" y="426" fill="#d4af37" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">Histórico</text>
+<rect x="426" y="405" width="110" height="32" rx="5" fill="#222" stroke="#666"/><text x="481" y="426" fill="#f5f0e1" font-family="sans-serif" font-size="14" text-anchor="middle">Jornal</text>
+<text x="25" y="462" fill="#b8ad8f" font-family="sans-serif" font-size="13">Trade = posições ABERTAS agora (símbolo, lote, Entry, SL, TP, lucro/perda a decorrer)</text>
+<text x="25" y="486" fill="#b8ad8f" font-family="sans-serif" font-size="13">Histórico = operações já FECHADAS / recentes (resultado final de cada uma)</text>
+<text x="25" y="510" fill="#b8ad8f" font-family="sans-serif" font-size="13">Jornal = registo técnico de ordens e erros — útil quando algo não abriu</text>
+<circle cx="862" cy="412" r="13" fill="#d4af37"/><text x="862" y="417" fill="#000" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">3</text>
+</svg>
+<figcaption><span class="stepnum">1</span>Lista de símbolos (Market Watch). <span class="stepnum">2</span>Gráfico com etiquetas BUY/SELL e botões rápidos. <span class="stepnum">3</span>Caixa de ferramentas em baixo: Trade (abertas) e Histórico (fechadas/recentes).</figcaption>
+</figure>
+<figure>
+<svg viewBox="0 0 440 600" role="img" aria-label="Diagrama do MetaTrader 5 no telemóvel: separadores Cotações, Gráfico, Negociação, Histórico e Definições">
+<rect x="70" y="5" width="300" height="590" rx="28" fill="#111" stroke="#6b5518" stroke-width="3"/>
+<rect x="88" y="28" width="264" height="40" rx="8" fill="#1c1608"/>
+<text x="220" y="53" fill="#d4af37" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">MT5 telemóvel · DEMO</text>
+<text x="100" y="96" fill="#f5f0e1" font-family="sans-serif" font-size="14" font-weight="bold">XAUUSD · 1h</text>
+<polyline points="100,250 150,215 195,232 240,180 285,198 335,150" fill="none" stroke="#d4af37" stroke-width="3"/>
+<g stroke-width="8"><line x1="150" y1="198" x2="150" y2="230" stroke="#37d67a"/><line x1="240" y1="164" x2="240" y2="196" stroke="#37d67a"/><line x1="335" y1="134" x2="335" y2="166" stroke="#ff5252"/></g>
+<rect x="112" y="262" width="76" height="26" rx="5" fill="#1e7d46"/><text x="150" y="280" fill="#fff" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">BUY ▲</text>
+<rect x="297" y="100" width="80" height="26" rx="5" fill="#c62828"/><text x="337" y="118" fill="#fff" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">SELL ▼</text>
+<rect x="92" y="310" width="256" height="86" rx="8" fill="#161616" stroke="#444"/>
+<text x="104" y="336" fill="#fff" font-family="sans-serif" font-size="14" font-weight="bold">Posição aberta (exemplo)</text>
+<text x="104" y="358" fill="#b8ad8f" font-family="sans-serif" font-size="13">BUY 0.01 XAUUSD · SL e TP visíveis</text>
+<text x="104" y="380" fill="#b8ad8f" font-family="sans-serif" font-size="13">Toca e segura: modificar / fechar</text>
+<rect x="88" y="492" width="264" height="78" fill="#0a0a0a" stroke="#444"/>
+<g font-family="sans-serif" font-size="11" text-anchor="middle">
+<text x="115" y="525" fill="#b8ad8f" font-size="10">Cotações</text><text x="115" y="545" fill="#b8ad8f">símbolos</text>
+<text x="168" y="525" fill="#b8ad8f">Gráfico</text><text x="168" y="545" fill="#b8ad8f">velas</text>
+<rect x="196" y="500" width="58" height="62" rx="6" fill="#241c08" stroke="#d4af37"/>
+<text x="225" y="525" fill="#d4af37" font-weight="bold" font-size="10">Negociação</text><text x="225" y="545" fill="#d4af37">abertas</text>
+<rect x="258" y="500" width="52" height="62" rx="6" fill="#241c08" stroke="#d4af37"/>
+<text x="284" y="525" fill="#d4af37" font-weight="bold" font-size="10">Histórico</text><text x="284" y="545" fill="#d4af37">recentes</text>
+<text x="330" y="525" fill="#b8ad8f" font-size="10">Definições</text><text x="330" y="545" fill="#b8ad8f" font-size="10">conta</text>
+</g>
+<text x="220" y="440" fill="#b8ad8f" font-family="sans-serif" font-size="13" text-anchor="middle">Botão “+” / Nova ordem abre a</text>
+<text x="220" y="460" fill="#b8ad8f" font-family="sans-serif" font-size="13" text-anchor="middle">janela BUY/SELL do diagrama seguinte</text>
+</svg>
+<figcaption>No telemóvel: <b>Cotações</b> = símbolos e preços · <b>Gráfico</b> = velas · <b>Negociação/Trade</b> = posições abertas agora · <b>Histórico</b> = operações fechadas e recentes · <b>Definições</b> = conta. Se não vês a posição em Negociação, ela não está aberta; se já fechou, está no Histórico.</figcaption>
+</figure>
+<ul>
+<li><b>Onde carrego para comprar/vender?</b> Na janela “Nova Ordem” (diagrama seguinte) — botão <b class="buy">BUY</b> para comprar, <b class="sell">SELL</b> para vender. Os botões rápidos One Click no gráfico fazem o mesmo sem janela de confirmação: no início, evita-os.</li>
+<li><b>Onde vejo o que está aberto?</b> Separador Trade/Negociação, em baixo.</li>
+<li><b>Onde vejo as recentes/fechadas?</b> Separador Histórico. Escolhe o período (hoje, semana, mês) se não aparecer.</li>
+<li><b>Onde mudo SL/TP ou fecho parte?</b> Botão direito (computador) ou tocar e segurar (telemóvel) na posição aberta → Modificar posição / Fechar posição.</li>
+</ul>
+</details>
+<details open><summary>VIP 3. Janela “Nova Ordem”, botão a botão</summary>
+<figure>
+<svg viewBox="0 0 720 560" role="img" aria-label="Diagrama da janela Nova Ordem do MetaTrader 5 com símbolo, volume, Stop Loss, Take Profit e botões SELL e BUY numerados">
+<rect x="60" y="5" width="600" height="550" rx="12" fill="#141414" stroke="#6b5518" stroke-width="2"/>
+<rect x="60" y="5" width="600" height="44" rx="12" fill="#1c1608"/>
+<text x="85" y="34" fill="#d4af37" font-family="sans-serif" font-size="17" font-weight="bold">Nova Ordem / New Order</text>
+<g font-family="sans-serif" font-size="15">
+<text x="90" y="88" fill="#b8ad8f">Símbolo</text>
+<rect x="250" y="62" width="300" height="38" rx="6" fill="#0a0a0a" stroke="#d4af37"/><text x="265" y="87" fill="#fff" font-weight="bold">XAUUSD</text>
+<text x="90" y="140" fill="#b8ad8f">Tipo</text>
+<rect x="250" y="114" width="300" height="38" rx="6" fill="#0a0a0a" stroke="#666"/><text x="265" y="139" fill="#fff">Execução a mercado</text>
+<text x="90" y="192" fill="#b8ad8f">Volume (lote)</text>
+<rect x="250" y="166" width="300" height="38" rx="6" fill="#0a0a0a" stroke="#d4af37"/><text x="265" y="191" fill="#fff" font-weight="bold">0.01</text>
+<text x="90" y="244" fill="#b8ad8f">Stop Loss</text>
+<rect x="250" y="218" width="300" height="38" rx="6" fill="#0a0a0a" stroke="#ff5252"/><text x="265" y="243" fill="#ff8a80">preencher com o SL do sinal</text>
+<text x="90" y="296" fill="#b8ad8f">Take Profit</text>
+<rect x="250" y="270" width="300" height="38" rx="6" fill="#0a0a0a" stroke="#37d67a"/><text x="265" y="295" fill="#69f0ae">preencher (ex.: TP3, gerir parciais)</text>
+<text x="90" y="348" fill="#b8ad8f">Preço atual</text>
+<text x="265" y="348" fill="#fff">comparar com a Entry do sinal</text>
+</g>
+<rect x="90" y="385" width="255" height="92" rx="10" fill="#c62828"/>
+<text x="217" y="425" fill="#fff" font-family="sans-serif" font-size="30" font-weight="bold" text-anchor="middle">SELL</text>
+<text x="217" y="455" fill="#ffcdd2" font-family="sans-serif" font-size="14" text-anchor="middle">vender · preço Bid</text>
+<rect x="375" y="385" width="255" height="92" rx="10" fill="#1e7d46"/>
+<text x="502" y="425" fill="#fff" font-family="sans-serif" font-size="30" font-weight="bold" text-anchor="middle">BUY</text>
+<text x="502" y="455" fill="#c8e6c9" font-family="sans-serif" font-size="14" text-anchor="middle">comprar · preço Ask</text>
+<g font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">
+<circle cx="575" cy="72" r="13" fill="#d4af37"/><text x="575" y="77" fill="#000">1</text>
+<circle cx="575" cy="176" r="13" fill="#d4af37"/><text x="575" y="181" fill="#000">2</text>
+<circle cx="575" cy="228" r="13" fill="#d4af37"/><text x="575" y="233" fill="#000">3</text>
+<circle cx="575" cy="280" r="13" fill="#d4af37"/><text x="575" y="285" fill="#000">4</text>
+<circle cx="618" cy="398" r="13" fill="#d4af37"/><text x="618" y="403" fill="#000">5</text>
+</g>
+<text x="360" y="525" fill="#b8ad8f" font-family="sans-serif" font-size="14" text-anchor="middle">Revê tudo antes de carregar — uma só vez.</text>
+</svg>
+<figcaption><span class="stepnum">1</span>Símbolo certo. <span class="stepnum">2</span>Lote pequeno (começa 0.01 em demo). <span class="stepnum">3</span>SL do sinal, sempre. <span class="stepnum">4</span>TP preenchido. <span class="stepnum">5</span>Só no fim: BUY verde para comprar ou SELL vermelho para vender, conforme o sinal.</figcaption>
+</figure>
+<ol>
+<li><b>Símbolo:</b> confirma XAUUSD ou BTCUSD (e o sufixo da corretora). Símbolo errado = operação errada.</li>
+<li><b>Volume:</b> escreve o lote com ponto, por exemplo <b>0.01</b>. Confere quantos zeros tem — 0.10 é dez vezes 0.01.</li>
+<li><b>Stop Loss:</b> cola/escreve o SL exatamente como veio no sinal. Num BUY fica abaixo da Entry; num SELL, acima.</li>
+<li><b>Take Profit:</b> num BUY acima da Entry; num SELL, abaixo. Se a corretora recusar por “stops inválidos”, o nível pode estar demasiado perto do preço ou do lado errado — para e revê, não forces.</li>
+<li><b>BUY ou SELL:</b> carrega só no botão da direção do sinal, uma única vez, e espera a confirmação. Depois confirma a posição no separador Trade/Negociação.</li>
+</ol>
+<p class="warn"><b>Copiar e colar sem trocar números:</b> copia um valor de cada vez (SL, depois TP), cola, e lê o número em voz alta comparando com o sinal. Um zero a mais ou a vírgula no sítio errado muda tudo.</p>
+</details>
+<details open><summary>VIP 4. Copiar no momento certo — nem cedo, nem tarde</summary>
+<p>O momento certo é quando o sinal acabou de sair <b>e</b> o preço na tua corretora ainda está perto da Entry. A sequência certa é esta:</p>
+<ol>
+<li><b>Chega o alerta</b> com ativo, timeframe, BUY/SELL, Entry, SL e TP1/TP2/TP3. Lê tudo antes de abrir o MT5.</li>
+<li><b>Abre o MT5 em demo</b>, vai ao símbolo e compara o preço atual com a Entry.</li>
+<li><b>Preço perto da Entry?</b> Faz a checklist de 30 segundos (secção seguinte), preenche lote/SL/TP e carrega uma vez.</li>
+<li><b>Preço já fugiu?</b> Se já andou uma grande parte do caminho até ao TP1, a recompensa restante ficou pequena para o mesmo risco — <b>não persigas</b>. Se já está perto do SL ou passou o TP1, a entrada já não é a do sinal: fica de fora e espera o próximo.</li>
+<li><b>Depois de abrir:</b> confirma no Trade/Negociação e segue os alertas TP1/TP2/TP3/SL. Não abras a mesma operação outra vez “para reforçar” sem plano.</li>
+</ol>
+<ul>
+<li><b>Cedo demais:</b> entrar antes de o sinal confirmar, só porque o gráfico “parece” ir subir/descer. A BLACK DIAMOND retém por razões — respeita a retenção.</li>
+<li><b>Tarde demais:</b> entrar minutos depois com o preço longe da Entry, ou depois de notícia forte com spread largo.</li>
+<li><b>Momento certo:</b> sinal fresco, preço perto da Entry, spread normal, lote calculado e SL/TP conferidos. Se faltar uma destas, o momento certo é esperar.</li>
+</ul>
+<p class="ok"><b>Resumo rápido para quem já sabe:</b> risco por operação definido antes (fórmula da secção 3), exposição total somada entre ouro e BTC, nada de duplicar o mesmo ativo/timeframe sem intenção, parciais TP1→breakeven e TP2→proteção, journal de cada operação e parar no limite diário. Experiência não dispensa SL nem lote calculado.</p>
+</details>
+<details open><summary>VIP 5. Copiar uma operação no MetaTrader 5 — passo a passo</summary>
+<p class="ok"><b>Primeiro em demo.</b> Instala o MetaTrader 5 da tua corretora, cria/usa a conta demo fornecida por ela e guarda a palavra-passe só para ti. Nunca a envies no Telegram, no site ou a outra pessoa.</p>
+<ol>
+<li><b>Abre a conta demo</b> no MT5 e confirma que não estás numa conta real.</li>
+<li><b>Procura o símbolo.</b> Em “Observação do Mercado/Market Watch”, usa a pesquisa: ouro pode aparecer como <b>XAUUSD</b>, XAUUSD+ ou outro sufixo; Bitcoin pode aparecer como <b>BTCUSD</b> ou BTC/USD. Usa o símbolo normal da corretora, não um símbolo sintético/24-7 se houver alternativa. Se tiveres dúvida, pergunta ao suporte antes de abrir.</li>
+<li><b>Abre o gráfico</b> desse símbolo e escolhe o mesmo tempo do sinal: 30m, 1h ou 4h. Isto serve para veres o contexto; a ordem não fica “presa” ao tempo gráfico.</li>
+<li><b>Confirma o preço.</b> Compara o preço atual do MT5 com a Entry do sinal. Pequenas diferenças de spread são normais; diferença grande ou aviso PAXG = para.</li>
+<li><b>Abre a janela de ordem.</b> No computador: botão direito no gráfico → “Negociação/Trading” → “Nova Ordem/New Order”, ou tecla F9. No telemóvel: toca no símbolo/gráfico → “Nova ordem/Trade”. Os nomes podem variar por idioma e corretora.</li>
+<li><b>Escolhe execução a mercado</b> (“Market Execution”) apenas se o preço estiver perto da Entry e o sinal for para entrar agora. Não uses ordem pendente sem perceberes Buy Limit/Sell Limit/Buy Stop/Sell Stop.</li>
+<li><b>Define o volume/lote pequeno.</b> Na demo começa pelo mínimo permitido, por exemplo 0.01 se a corretora o aceitar. Não copies o lote de outra pessoa.</li>
+<li><b>Preenche o Stop Loss</b> exatamente com o SL do sinal.</li>
+<li><b>Preenche o Take Profit.</b> O MT5 aceita normalmente um TP por posição. Para seguir TP1/TP2/TP3 por partes, uma forma simples de principiante é colocar <b>TP3</b> na ordem e gerir as parciais manualmente quando chegarem os alertas TP1 e TP2. Outra forma avançada é dividir em posições separadas, mas isso multiplica o risco se errares o lote — não faças isso no início.</li>
+<li><b>Revê tudo em voz alta:</b> símbolo, BUY ou SELL, lote, SL e TP. Num BUY, SL abaixo da entrada e TP acima. Num SELL, SL acima e TP abaixo. Se estiver ao contrário, cancela e corrige.</li>
+<li><b>Carrega em BUY ou SELL uma só vez.</b> Espera pela confirmação. Não carregues outra vez por impaciência; podes duplicar a operação.</li>
+<li><b>Confirma a posição aberta</b> no separador “Negociação/Trade”: símbolo, direção, lote, preço de abertura, SL e TP têm de estar visíveis. Se SL/TP estiverem vazios, modifica a posição imediatamente ou fecha-a em demo e repete o treino.</li>
+</ol>
+<h3>Quando bater TP1, TP2 ou TP3</h3>
+<ul>
+<li><b>TP1:</b> a gestão sugerida é fechar cerca de 1/3 e mover o stop da parte restante para breakeven. No MT5, fechar parcialmente é “Fechar posição” e escolher parte do volume; depois “Modificar posição” para mudar o SL. Pratica primeiro em demo.</li>
+<li><b>TP2:</b> fechar outra parte e proteger o stop perto do TP1, conforme o alerta.</li>
+<li><b>TP3 ou SL:</b> a operação termina. Regista o resultado e não tentes “vingar” uma perda com outra operação maior.</li>
+<li>Se não souberes fazer parcial, é melhor fechar tudo no TP1 em demo do que mexer sem perceber. O importante é aprenderes sem dinheiro real.</li>
+</ul>
+<p><b>EA automático:</b> existe um EA de demonstração para MT5, mas é um passo posterior. Não o ligues a conta real nem o uses sem leres o guia, testares em demo e perceberes lote, WebRequest e AutoTrading.</p>
+</details>
+<details><summary>VIP 6. Risco: quanto podes perder?</summary>
+<p>Antes de abrir, decide o risco em euros. Uma regra de aprendizagem comum é arriscar só uma percentagem pequena por operação, por exemplo <b>0,5% a 1%</b> do saldo demo — não é garantia nem recomendação pessoal. Se o lote mínimo já arrisca mais do que isso, a operação é grande demais para a conta.</p>
+<ul>
+<li><b>Alavancagem</b> permite controlar posição maior com menos margem, mas não reduz o risco: acelera ganhos e perdas e pode fechar posições por falta de margem.</li>
+<li><b>Margem</b> é o valor reservado pela corretora. Várias operações abertas somam risco, mesmo em ouro e BTC.</li>
+<li><b>Slippage:</b> em movimentos rápidos, o fecho pode acontecer a preço pior que o SL/TP indicado.</li>
+<li>Não uses dinheiro de renda, comida, dívidas ou empréstimos. Não faças martingale (dobrar depois de perder), não removas o SL e não abras operações para recuperar perdas.</li>
+<li>Define um limite diário em demo e para quando o atingires. Anota cada operação: data, ativo, direção, Entry, SL, TP, lote, resultado e o que aprendeste.</li>
+</ul></details>
+<details><summary>VIP 7. Erros mais comuns de principiantes</summary>
+<ul>
+<li>Entrar tarde porque o preço já fugiu da Entry.</li>
+<li>Trocar BUY com SELL ou copiar SL/TP com um zero a mais.</li>
+<li>Usar lote grande demais ou abrir a mesma operação duas vezes.</li>
+<li>Não colocar SL, afastar o SL ou fechar no pânico sem plano.</li>
+<li>Copiar níveis PAXG diretamente para o ouro da corretora.</li>
+<li>Operar em conta real antes de treinar em demo.</li>
+<li>Ignorar spread, notícias de alto impacto e horas em que o ouro está fechado/fraco.</li>
+<li>Achar que confidence 90 significa 90% de certeza. Não significa.</li>
+<li>Partilhar palavra-passe, código de autenticação ou dados do cartão. A BLACK DIAMOND nunca precisa disso.</li>
+</ul></details>
+<details><summary>VIP 8. Perguntas frequentes</summary>
+<p><b>Não abriu nenhuma operação. Está avariado?</b><br>Não necessariamente. O filtro pode reter por preço esticado, suporte/resistência colado, timeframe maior contra, notícia ou dados indisponíveis. Esperar faz parte.</p>
+<p><b>Posso entrar depois do alerta?</b><br>Só se o preço ainda estiver perto da Entry e perceberes o plano. Se já passou TP1 ou está perto do SL, normalmente já é tarde.</p>
+<p><b>Porque há três TP?</b><br>Para realizar parte do resultado por etapas e proteger o restante, em vez de depender só do alvo final.</p>
+<p><b>O robô abre automaticamente na minha corretora?</b><br>Não por defeito. O sinal é informação para decidires; o EA MT5 é opcional, deve ser testado em demo e precisa do MT5 aberto num PC/VPS.</p>
+<p><b>Posso começar com pouco dinheiro real?</b><br>Primeiro demo. Depois, qualquer decisão real é tua, com dinheiro que possas perder sem afetar a tua vida e sabendo que podes perder tudo.</p>
+<p><b>Onde peço ajuda?</b><br>Suporte Telegram <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx</a>. Envia captura do sinal e do MT5 sem mostrar palavra-passe, saldo completo ou dados pessoais.</p>
+</details>
+<p class="muted">Resumo final: demo primeiro, lote pequeno, SL sempre, não perseguir preço, registar tudo e parar quando não perceberes. Aprender a não abrir uma má operação também é progresso.</p>
+</div>

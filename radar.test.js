@@ -37,7 +37,7 @@ test('radar: só XAU/BTC, top setups ordenados, sem 5 ativos inventados', () => 
   assert.match(r.scope, /Não há 5 ativos/);
   assert.equal(r.unavailable.length, 1);
   assert.match(r.top[0].mover.text, /CPI/);
-  assert.match(r.top[0].invalidation, /92/);
+  assert.doesNotMatch(r.top[0].invalidation, /90|92/, 'radar público não revela SL/invalidação exata');
   assert.equal(r.relativeStrength.length, 2);
   assert.ok(relevanceScore(sig('BTCUSD', '1h')) > relevanceScore(sig('BTCUSD', '1h', { confidenceScore: 55 })));
 });
@@ -63,10 +63,17 @@ test('plano operacional: tese, gatilho, invalidação, posição só com capital
   assert.equal(semCapital.position.units, null, 'sem capital não inventa tamanho');
   assert.match(semCapital.recommendation, /Plano válido/);
   const comCapital = buildOperationalPlan(sig('BTCUSD', '1h'),
-    { capital: 1000, riskPct: 1, calendar, now: NOW });
+    { capital: 1000, riskPct: 1, eurUsd: 1.05, calendar, now: NOW });
   assert.equal(comCapital.position.riskAmount, 10);
-  assert.equal(comCapital.position.units, 1, '10€ risco / 10 distância = 1 unidade');
-  assert.match(comCapital.invalidation, /92/);
+  assert.equal(comCapital.position.riskAmountUsd, 10.5);
+  assert.equal(comCapital.position.units, 1.05, 'risco EUR convertido a USD / distância');
+  assert.equal(comCapital.position.lot, 1.05);
+  assert.equal(comCapital.entry, null, 'níveis bloqueados sem unlock');
+  assert.equal(comCapital.stopLoss, null);
+  assert.doesNotMatch(comCapital.invalidation, /90|92/);
+  const unlocked = buildOperationalPlan(sig('BTCUSD', '1h'),
+    { capital: 1000, riskPct: 1, eurUsd: 1.05, calendar, now: NOW, revealLevels: true });
+  assert.equal(unlocked.entry, 100); assert.match(unlocked.invalidation, /92/);
   assert.ok(comCapital.cancelIf.length >= 4);
 });
 
@@ -90,4 +97,31 @@ test('server/UI: /api/radar e /api/plan ligados, secção no site', () => {
   assert.match(html, /Radar de oportunidades/);
   assert.match(html, /Briefing macro/);
   assert.match(html, /Plano operacional/);
+});
+
+test('radar: score fechado 0-100 e bloqueados excluídos do top', () => {
+  const forte = sig('XAUUSD', '4h', { confidenceScore: 95 });
+  assert.ok(relevanceScore(forte) <= 100);
+  const fraco = sig('BTCUSD', '30m', { confidenceScore: 55 });
+  const r = buildRadar([forte, fraco], news, calendar, NOW);
+  assert.deepEqual(r.top.map(x => x.asset), ['XAUUSD']);
+  assert.equal(r.excluded.length, 1);
+  assert.match(r.excluded[0].blockers.join(' '), /confiança 55/);
+  assert.equal(JSON.stringify(r).includes('"stopLoss"'), false);
+});
+
+test('plano: lote mínimo, arredonda para baixo e EUR/USD obrigatório no cálculo', () => {
+  const ouro = sig('XAUUSD', '1h', { entry: 3600, stopLoss: 3585,
+    takeProfit1: 3615, takeProfit2: 3630, takeProfit3: 3645 });
+  const pequeno = buildOperationalPlan(ouro,
+    { capital: 100, riskPct: 1, eurUsd: 1.05, calendar, now: NOW });
+  assert.equal(pequeno.position.belowMinimum, true);
+  assert.equal(pequeno.position.lot, null);
+  assert.ok(pequeno.position.actualRiskAmount > pequeno.position.riskAmount);
+  const maior = buildOperationalPlan(ouro,
+    { capital: 10000, riskPct: 1, eurUsd: 1.05, calendar, now: NOW });
+  assert.equal(maior.position.lot, 0.07, '0.07 = 105 USD/(15*100), passo 0.01');
+  const semFx = buildOperationalPlan(ouro,
+    { capital: 10000, riskPct: 1, calendar, now: NOW });
+  assert.equal(semFx.position.lot, null);
 });

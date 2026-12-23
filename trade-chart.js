@@ -256,8 +256,8 @@ export function chartFooterLines(source, long, sourceWarning = null) {
             'FONTE PAXG: NIVEIS PODEM DIFERIR ~20-25 DO XAUUSD DA CORRETORA'];
   }
   return [`VELAS REAIS: ${src}`,
-          long ? 'BUY: TP ACIMA DA ENTRY, SL ABAIXO'
-               : 'SELL: TP ABAIXO DA ENTRY, SL ACIMA'];
+          long ? 'ETIQUETAS HISTORICAS DO JOURNAL - BUY: TP ACIMA, SL ABAIXO'
+               : 'ETIQUETAS HISTORICAS DO JOURNAL - SELL: TP ABAIXO, SL ACIMA'];
 }
 
 
@@ -295,16 +295,29 @@ export function journalMarkers(markers, candles, max = 12) {
   return out.sort((a, b) => a.at - b.at).slice(-max);
 }
 
-function drawDirectionLabel(img, cx, anchorY, direction, plot) {
+function drawDirectionLabel(img, cx, anchorY, direction, plot, placed = []) {
   const buy = direction === 'BUY';
   const color = buy ? COLORS.green : COLORS.red;
   const scale = 3;
   const labelW = img.textWidth(direction, scale) + 22;
   const labelH = 34;
-  const x0 = Math.max(plot.x0 + 4, Math.min(plot.x1 - labelW - 4, cx - labelW / 2));
+  let x0 = Math.max(plot.x0 + 4, Math.min(plot.x1 - labelW - 4, cx - labelW / 2));
   // BUY abaixo da vela (seta para cima); SELL acima (seta para baixo).
   let y0 = buy ? anchorY + 16 : anchorY - 16 - labelH;
   y0 = Math.max(plot.y0 + 4, Math.min(plot.y1 - labelH - 4, y0));
+  // Anti-sobreposição entre etiquetas históricas próximas: deslocar
+  // em faixas verticais/horizontais sem mudar vela nem direção.
+  for (let lane = 0; lane < 8; lane++) {
+    const hit = placed.some((q) => x0 < q.x + q.w + 6 && x0 + labelW + 6 > q.x &&
+                                   y0 < q.y + q.h + 6 && y0 + labelH + 6 > q.y);
+    if (!hit) break;
+    y0 += buy ? labelH + 10 : -(labelH + 10);
+    if (y0 < plot.y0 + 4 || y0 > plot.y1 - labelH - 4) {
+      y0 = Math.max(plot.y0 + 4, Math.min(plot.y1 - labelH - 4, y0));
+      x0 = Math.max(plot.x0 + 4, Math.min(plot.x1 - labelW - 4, x0 + (lane % 2 ? labelW + 12 : -(labelW + 12))));
+    }
+  }
+  placed.push({ x: x0, y: y0, w: labelW, h: labelH });
   const tipY = buy ? y0 - 12 : y0 + labelH + 12;
   // Ponteiro triangular até à vela.
   for (let i = 0; i <= 12; i++) {
@@ -440,12 +453,13 @@ export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
   const markerSource = Array.isArray(markers) && markers.length ? markers
     : (trade.createdAt ? [{ direction: trade.direction, at: trade.createdAt,
                              entry: trade.entry }] : []);
+  const placedLabels = [];
   for (const marker of journalMarkers(markerSource, candles)) {
     const candle = candles[marker.candleIndex];
     const cx = X0 + slotW * (marker.candleIndex + 0.5);
     const anchorY = marker.direction === 'BUY' ? y(candle.l) : y(candle.h);
     drawDirectionLabel(img, cx, anchorY, marker.direction,
-                       { x0: X0, x1: X1, y0: Y0, y1: Y1 });
+                       { x0: X0, x1: X1, y0: Y0, y1: Y1 }, placedLabels);
   }
 
   // Fecho: seta grande a dizer COMPLETO, a apontar para o ponto de fecho

@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import {
   createTelegramVip, parseVipChannelId, vipSlotFor, vipAttemptsFor, formatVipSignal, formatChartCaption,
-  formatClosedResultCaption, VIP_SLOTS,
+  formatClosedResultCaption, VIP_SLOTS, simulateCandlePath,
   SLOT_WINDOW_MINUTES, assessVipMoment, assessActiveExposure,
   assessGlobalExposure, assessRiskCooldown, tradeStats,
   VIP_MIN_CONFIDENCE, VIP_DAILY_LIMIT, VIP_RSI_BUY_MIN, VIP_RSI_BUY_MAX,
@@ -651,10 +651,10 @@ test('SL fecha a operação (long e short) com aviso e espera de novo sinal', as
   pr2.price = 88900;
   assert.equal((await m2.vip.monitorTrades(WED)).alerts, 1);
   assert.match(sends(m2.bot).at(-1).payload.text, /TP1 atingido/);
-  pr2.price = 91100;
-  assert.equal((await m2.vip.monitorTrades(WED)).alerts, 3); // BE+espera+imagem encerrada
-  // 5.0: TP1 já tinha movido o stop para breakeven — fecha BE, não SL.
-  assert.match(sends(m2.bot).at(-2).payload.text, /Breakeven atingido/);
+  pr2.price = 91100; // atravessou também o SL original: nunca BE
+  assert.equal((await m2.vip.monitorTrades(WED)).alerts, 3); // SL+espera+imagem encerrada
+  assert.match(sends(m2.bot).at(-2).payload.text, /SL atingido/);
+  assert.ok(!/Ganhámos/.test(photos(m2.bot).at(-1).payload.caption));
 });
 
 test('fonte indisponível não dispara TP/SL; recupera no ciclo seguinte', async () => {
@@ -722,15 +722,17 @@ function chartCandles(start = 2650, drift = 0.35) {
   }
   return cs;
 }
+const monitorCandle = (price, anchor=2650.5) => [{ t:WED.getTime(), o:anchor,
+  h:Math.max(price,anchor), l:Math.min(price,anchor), c:price }];
 const photos = (bot) => bot.calls.filter((c) => c.method === 'sendPhoto');
 
 test('foto do gráfico real na abertura e no fecho TP3, uma vez cada, com reply', async () => {
   const priceRef = { price: 2650.5 };
   const signal = { ...fakeSignal(), candles: chartCandles(),
-                   createdAt: new Date(Date.UTC(2026, 11, 16, 8, 0) + 55 * 900000).toISOString() };
+                   createdAt: WED.toISOString() };
   const { vip, bot, q } = makeVipWithPrice(priceRef, {
     getSignal: async () => signal,
-    getCandles: async () => ({ candles: chartCandles(2650, 0.45), source: 'Binance pública (XAUUSDT)' }),
+    getCandles: async (asset,tf,src,opts) => ({ candles: opts?.purpose==='monitor' ? monitorCandle(priceRef.price) : chartCandles(2650, 0.45), source: 'Binance pública (XAUUSDT)' }),
   });
   const pub = await vip.publishDue(WED);
   assert.equal(pub.posted, true);
@@ -764,7 +766,7 @@ test('foto do gráfico real na abertura e no fecho TP3, uma vez cada, com reply'
   assert.equal((await q('SELECT chart_sent FROM telegram_vip_trades'))[0].chart_sent, 1);
   const resultImg = photos(bot)[2].payload;
   assert.match(resultImg.caption, /Operação encerrada.*Ganhámos/);
-  assert.match(resultImg.caption, /Fecho <b>2690\.00<\/b>/);
+  assert.match(resultImg.caption, /Fecho <b>2681\.70<\/b>/);
   assert.match(resultImg.caption, /Resultado: <b>\+2\.00R<\/b>/);
   assert.equal(Number(resultImg.reply_to_message_id), 1);
   assert.equal((await q('SELECT result_image_sent FROM telegram_vip_trades'))[0].result_image_sent, 1);
@@ -778,30 +780,29 @@ test('foto do fecho SL: fonte de velas falha, tenta no ciclo seguinte sem duplic
   const priceRef = { price: 2650.5 };
   let candlesFail = false;
   const { vip, bot, q } = makeVipWithPrice(priceRef, {
-    getCandles: async () => {
+    getCandles: async (asset,tf,src,opts) => {
       if (candlesFail) throw new Error('Fonte de mercado indisponível');
-      return { candles: chartCandles(), source: 'mock' };
+      return { candles: opts?.purpose==='monitor' ? monitorCandle(priceRef.price) : chartCandles(), source: 'mock' };
     },
   });
   await vip.publishDue(WED);
   assert.equal(photos(bot).length, 1); // abertura
 
   candlesFail = true;
-  priceRef.price = 2639; // SL
-  assert.equal((await vip.monitorTrades(WED)).alerts, 3); // SL + espera + imagem encerrada (sem velas), sem foto COMPLETO
-  assert.equal(photos(bot).length, 2); // abertura + encerrada
-  assert.match(photos(bot)[1].payload.caption, /Operação encerrada.*Perdemos/);
-  const row = (await q('SELECT status,chart_sent,result_image_sent FROM telegram_vip_trades'))[0];
-  assert.equal(row.status, 'CLOSED');
-  assert.equal(row.chart_sent, 0);
-  assert.equal(row.result_image_sent, 1);
+  priceRef.price = 2639; // preço pontual além do SL, sem velas: não credita nada
+  assert.equal((await vip.monitorTrades(WED)).alerts, 0);
+  assert.equal(photos(bot).length, 1);
+  let row = (await q('SELECT status,chart_sent,result_image_sent FROM telegram_vip_trades'))[0];
+  assert.equal(row.status, 'ACTIVE');
 
-  candlesFail = false;
-  assert.equal((await vip.monitorTrades(WED)).alerts, 1); // só a foto COMPLETO em retry
+  candlesFail = false; // vela real tocou o SL: fecha uma vez, com foto+resultado
+  assert.equal((await vip.monitorTrades(WED)).alerts, 4);
   assert.equal(photos(bot).length, 3);
-  assert.match(photos(bot)[2].payload.caption, /Gráfico real do fecho \(🛑 SL\)/);
-  assert.match(photos(bot)[2].payload.caption, /COMPLETO/);
-  assert.match(photos(bot)[2].payload.caption, /zona vermelha/);
+  assert.match(photos(bot)[1].payload.caption, /Gráfico real do fecho \(🛑 SL\)/);
+  assert.match(photos(bot)[1].payload.caption, /COMPLETO/);
+  assert.match(photos(bot)[2].payload.caption, /Operação encerrada.*Perdemos/);
+  row = (await q('SELECT status,chart_sent,result_image_sent FROM telegram_vip_trades'))[0];
+  assert.equal(row.status, 'CLOSED');
   assert.equal((await vip.monitorTrades(WED)).alerts, 0);
   assert.equal(photos(bot).length, 3);
 });
@@ -818,7 +819,7 @@ test('operação antiga ainda ativa (chart_sent=1 herdado) recebe foto do fecho'
     fetchImpl: bot.fetchImpl, logger: quiet, sleep: async () => {},
     getSignal: async () => ({ ...fakeSignal(), candles: chartCandles() }),
     getPrice: async () => ({ price: priceRef.price, source: 'mock' }),
-    getCandles: async () => ({ candles: chartCandles(), source: 'mock' }),
+    getCandles: async (asset,tf,src,opts) => ({ candles: opts?.purpose==='monitor' ? monitorCandle(priceRef.price) : chartCandles(), source: 'mock' }),
   };
   const vip1 = createTelegramVip(opts);
   await vip1.publishDue(WED);
@@ -834,7 +835,7 @@ test('TELEGRAM_VIP_CHART desligado: sem fotos, avisos iguais', async () => {
   const priceRef = { price: 2650.5 };
   const { vip, bot } = makeVipWithPrice(priceRef, {
     chartEnabled: false,
-    getCandles: async () => ({ candles: chartCandles(), source: 'mock' }),
+    getCandles: async (asset,tf,src,opts) => ({ candles: opts?.purpose==='monitor' ? monitorCandle(priceRef.price) : chartCandles(), source: 'mock' }),
   });
   await vip.publishDue(WED);
   priceRef.price = 2690;
@@ -928,7 +929,7 @@ test('5.0: TP1 move stop para breakeven e fecha BE, sem duplicar', async () => {
   let price = 2661; // acima do TP1 (2660.9)
   const { vip, bot } = makeVip({
     getPrice: async () => ({ price }),
-    getCandles: async () => ({ candles: chartCandles(), source: 'mock' }),
+    getCandles: async (asset,tf,src,opts) => ({ candles: opts?.purpose==='monitor' ? monitorCandle(price) : chartCandles(), source: 'mock' }),
   });
   await vip.publishDue(WED);
   assert.equal(photos(bot).length, 1); // foto de abertura
@@ -1131,7 +1132,7 @@ test('operação PAXG antiga não fecha com preço OKX; vigia na mesma fonte', a
       priceCalls.push([asset, preferredSource]);
       return { price, source: 'Kraken pública (PAXGUSD)' };
     },
-    getCandles: async () => ({ candles: chartCandles(3648, -0.3),
+    getCandles: async (asset,tf,src,opts) => ({ candles: opts?.purpose==='monitor' ? monitorCandle(price,3648.40) : chartCandles(3648, -0.3),
                                 source: 'Kraken pública (PAXGUSD)' }),
   });
   assert.equal((await vip.publishDue(WED)).posted, true);
@@ -1193,7 +1194,7 @@ test('imagem OPERAÇÃO ENCERRADA: envio falha, retry no ciclo seguinte sem dupl
     fetchImpl, logger: quiet, sleep: async () => {},
     getSignal: async () => ({ ...fakeSignal(), candles: chartCandles() }),
     getPrice: async () => ({ price, source: 'mock' }),
-    getCandles: async () => ({ candles: chartCandles(), source: 'mock' }),
+    getCandles: async (asset,tf,src,opts) => ({ candles: opts?.purpose==='monitor' ? monitorCandle(price) : chartCandles(), source: 'mock' }),
   });
   await vip.publishDue(WED);
   price = 2639; // SL: foto COMPLETO sai, imagem encerrada falha 1 vez
@@ -1447,4 +1448,39 @@ test('etiquetas BUY/SELL vêm só do journal real (sem repaint/inventar)', async
   assert.deepEqual(await vip.getJournalMarkers('XAUUSD', '1h'), []);
   const btc = await vip.getJournalMarkers('BTCUSD', '30m');
   assert.deepEqual(btc.map((m) => m.direction), ['SELL']);
+});
+
+
+test('regressão BTC SELL 45222: TP1 sem toque nas velas nunca vira BE/GANHAMOS', () => {
+  const trade = { direction:'SELL', entry:45222.7, stop_loss:45639.8,
+    active_stop:45222.7, breakeven_hit:1, tp1:44805.5, tp2:44388.4, tp3:43971.3,
+    tp1_hit:0, tp2_hit:0, tp3_hit:0 };
+  const t0 = Date.UTC(2026,11,23,10,0);
+  const candles = [
+    {t:t0,o:45222.7,h:45300,l:44950,c:45100}, // TP1 44805.5 NÃO tocou
+    {t:t0+1800000,o:45100,h:47327.4,l:45000,c:47327.4}, // atravessa entry+SL original
+  ];
+  const path = simulateCandlePath(trade, candles, t0);
+  assert.deepEqual(path.events, []);
+  assert.equal(path.terminal.outcome, 'SL');
+  assert.equal(path.terminal.triggerPrice, 45639.8);
+  assert.equal(path.terminal.observedPrice, 47327.4);
+});
+
+test('sequência high/low: TP validado e BE só sem atravessar SL original', () => {
+  const trade = { direction:'SELL', entry:45222.7, stop_loss:45639.8,
+    active_stop:45639.8, tp1:44805.5, tp2:44388.4, tp3:43971.3,
+    tp1_hit:0, tp2_hit:0, tp3_hit:0 };
+  const t0 = Date.UTC(2026,11,23,10,0);
+  const be = simulateCandlePath(trade, [
+    {t:t0,o:45222.7,h:45300,l:44800,c:44900},
+    {t:t0+1800000,o:44900,h:45230,l:44850,c:45225},
+  ], t0);
+  assert.deepEqual(be.events.map((e)=>e.level), [1]);
+  assert.equal(be.terminal.outcome, 'BE');
+  const ambiguous = simulateCandlePath(trade, [
+    {t:t0,o:45222.7,h:45700,l:44800,c:45650},
+  ], t0);
+  assert.deepEqual(ambiguous.events, []); // mesma vela TP+SL: contra a operação
+  assert.equal(ambiguous.terminal.outcome, 'SL');
 });

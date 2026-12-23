@@ -286,3 +286,20 @@ volume, níveis e estrutura.
   garantem acertos nem lucro. Esperado no VIP entrada cedo: tentativas nos dois ativos de dia
   e até 10 a decorrer quando o mercado der
   (até 15/dia é teto), sem garantia de quantidade, TP3 nem resultado.
+
+## Regra interna de verdade VIP (23 dez 2026)
+Prompt/regra permanente: trades boas e verdade acima de quantidade.
+Filtro VIP entrada cedo: confiança >=62 coerente com score |>=18|,
+checklist >=3/6 e <=2 contra, confluência/estrutura/green flags,
+RSI não tardio, preço não esticado >2 ATR, espaço até TP1, timeframe
+maior não contra forte, padrões confirmados contra vetam, blackout,
+exposição/cooldown. Sem prova, retém; nunca inflacionar confiança.
+Monitorização a cada 60s reconstrói a sequência por high/low reais das
+velas 30m da mesma fonte desde a abertura/última verificação.
+Preço pontual nunca cria TP. TP só com toque real da vela; ambiguidade
+TP+stop na mesma vela resolve contra a operação. Se atravessou o SL
+original, fecha SL — nunca BE/TRAIL nem GANHAMOS. BE/TRAIL só com TP
+validado antes e sem atravessar o SL original. Fecho/journal usa o
+nível de trigger (preço atual vai separado); gap de abertura além do
+stop regista resultado pior que -1R. Sem velas reais/frescas, nenhum
+TP/SL é creditado nesse ciclo.
