@@ -392,3 +392,12 @@ frequência de aberturas nem executa ordens.
   (Europe/Lisbon) só das operações fechadas guardadas no journal VIP
   (ganhámos/perdemos/breakeven e total em R). Sem operações registadas
   diz isso mesmo — sem números inventados.
+- **Admin profissional + visualizações (23/12/2026):** painel só do
+  administrador com cartões (visualizações hoje/total, visitantes
+  únicos hoje/total, utilizadores, VIP/FREE, pedidos pendentes,
+  registos hoje, sinais desbloqueados hoje), gráfico dos últimos
+  7 dias, pedidos VIP, utilizadores pesquisáveis com ativar
+  VIP/FREE, convite do canal e suspender/reativar, journal e
+  backtest. Cada abertura da página conta 1 visualização (cookie
+  de visitante guardado só como hash, sem IP); as visitas do
+  próprio Admin não contam e a contagem começa na ativação.

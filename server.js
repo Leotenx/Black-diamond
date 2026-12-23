@@ -47,7 +47,10 @@ const SCHEMA_PG=[
  `CREATE TABLE IF NOT EXISTS users(id SERIAL PRIMARY KEY,name TEXT,email TEXT UNIQUE,password TEXT,role TEXT DEFAULT 'FREE',status TEXT DEFAULT 'ACTIVE',created TEXT)`,
  `CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,created TEXT)`,
  `CREATE TABLE IF NOT EXISTS unlocks(id SERIAL PRIMARY KEY,user_id INTEGER,signal_id TEXT,day TEXT,UNIQUE(user_id,signal_id))`,
- `CREATE TABLE IF NOT EXISTS vip_requests(id SERIAL PRIMARY KEY,user_id INTEGER,status TEXT DEFAULT 'PENDING',created TEXT)`];
+ `CREATE TABLE IF NOT EXISTS vip_requests(id SERIAL PRIMARY KEY,user_id INTEGER,status TEXT DEFAULT 'PENDING',created TEXT)`,
+ // Visualizações da página (só Admin vê): uma linha por abertura da
+ // página, visitante = hash de cookie aleatório (sem IP nem nome).
+ `CREATE TABLE IF NOT EXISTS page_views(id SERIAL PRIMARY KEY,day TEXT,visitor TEXT,path TEXT,created TEXT)`];
 const SCHEMA_SQLITE=SCHEMA_PG.map(s=>s.replace('SERIAL PRIMARY KEY','INTEGER PRIMARY KEY'));
 let initDone=null;
 function initDb(){
@@ -80,6 +83,18 @@ const publicSignal=sig=>{if(!sig||sig.unavailable)return sig;
  return{...rest,levelsLocked:true}};
 const limit=u=>u.role==='VIP'||u.role==='ADMIN'?15:2;
 async function usedToday(u){const rows=await q('SELECT COUNT(*) n FROM unlocks WHERE user_id=? AND day=?',[u.id,day()]);return Number(rows[0]?.n||0)}
+// Visualizações: hoje/total e visitantes únicos (cookie bd_visitor).
+async function pageViewStats(){
+ const[tot,td,rows]=await Promise.all([
+  q('SELECT COUNT(*) n,COUNT(DISTINCT visitor) u FROM page_views'),
+  q('SELECT COUNT(*) n,COUNT(DISTINCT visitor) u FROM page_views WHERE day=?',[day()]),
+  q('SELECT day,COUNT(*) n,COUNT(DISTINCT visitor) u FROM page_views GROUP BY day ORDER BY day DESC LIMIT 7')]);
+ const byDay=new Map(rows.map(r=>[r.day,{day:r.day,views:Number(r.n||0),uniques:Number(r.u||0)}]));
+ const last7=[];const base=new Date(day()+'T12:00:00Z');
+ for(let i=6;i>=0;i--){const d=new Date(base.getTime()-i*86400e3).toISOString().slice(0,10);
+  last7.push(byDay.get(d)||{day:d,views:0,uniques:0})}
+ return{day:day(),today:Number(td[0]?.n||0),uniquesToday:Number(td[0]?.u||0),
+  total:Number(tot[0]?.n||0),uniquesTotal:Number(tot[0]?.u||0),last7}}
 
 // ---- Market data: free public sources, no invented prices ----
 // Ouro primário OKX pública XAU-USDT-SWAP; PAXG só fallback com aviso
@@ -178,6 +193,21 @@ export const server=http.createServer(async(req,res)=>{
   if(p==='/api/logout'){const t=(req.headers.cookie||'').match(/bd_session=([^;]+)/)?.[1];
    if(t)await q('DELETE FROM sessions WHERE token=?',[crypto.createHash('sha256').update(t).digest('hex')]).catch(()=>{});
    res.writeHead(200,{'Content-Type':'application/json','Set-Cookie':'bd_session=; Path=/; Max-Age=0'});return res.end('{"ok":true}')}
+  // Conta 1 visualização por abertura da página (beacon do index).
+  // Admin não conta (é o dono a ver o painel); keep-awake/crawlers sem
+  // JavaScript não disparam o beacon. Visitante único = cookie
+  // aleatório de 1 ano, guardado só como hash — sem IP.
+  if(p==='/api/page-view'&&req.method==='POST'){
+   const u=await user(req);
+   if(u&&u.role==='ADMIN')return json(res,200,{ok:true,counted:false});
+   let vid=(req.headers.cookie||'').match(/bd_visitor=([a-f0-9]{32})/)?.[1];
+   const headers={'Content-Type':'application/json'};
+   if(!vid){vid=crypto.randomBytes(16).toString('hex');
+    headers['Set-Cookie']=`bd_visitor=${vid}; HttpOnly; Path=/; SameSite=Lax; Max-Age=31536000`}
+   const visitor=crypto.createHash('sha256').update(vid).digest('hex');
+   await q('INSERT INTO page_views(day,visitor,path,created) VALUES(?,?,?,?)',
+    [day(),visitor,'/',new Date().toISOString()]);
+   res.writeHead(200,headers);return res.end('{"ok":true,"counted":true}')}
   if(p==='/api/me'){const u=await user(req);
    // Link único do canal VIP só para quem já é VIP/ADMIN (aceite e pago).
    const vipInviteLink=u&&(u.role==='VIP'||u.role==='ADMIN')?await telegramVip.getInviteForUser(u.id):null;
@@ -236,7 +266,8 @@ export const server=http.createServer(async(req,res)=>{
    await q('INSERT INTO vip_requests(user_id,created) VALUES(?,?)',[u.id,new Date().toISOString()]);
    return json(res,201,{ok:true,message:'Pedido registado. 1. Manda mensagem a @leotenx no Telegram. 2. Envia 160 € de entrada vitalício conforme as instruções dele. 3. Acesso VIP após confirmação.'})}
   if(p.startsWith('/api/admin/')){const u=await user(req);if(!u||u.role!=='ADMIN')return json(res,403,{error:'Só administrador.'});
-   if(p==='/api/admin/users')return json(res,200,{version:BOT_VERSION,vipChannelConfigured:telegramVip.enabled,vipStats:await telegramVip.getStats(),execution:telegramVip.executionStatus(),
+   if(p==='/api/admin/users')return json(res,200,{version:BOT_VERSION,vipChannelConfigured:telegramVip.enabled,vipStats:await telegramVip.getStats(),execution:telegramVip.executionStatus(),pageViews:await pageViewStats().catch(()=>null),
+     unlocksToday:Number((await q('SELECT COUNT(*) n FROM unlocks WHERE day=?',[day()]).catch(()=>[]))[0]?.n||0),
      users:await q('SELECT u.id,u.name,u.email,u.role,u.status,u.created,i.invite_link FROM users u LEFT JOIN vip_invites i ON i.user_id=u.id ORDER BY u.id DESC')
       .catch(()=>q('SELECT id,name,email,role,status,created FROM users ORDER BY id DESC')),
      requests:await q("SELECT r.id,r.user_id,r.status,r.created,u.name,u.email FROM vip_requests r JOIN users u ON u.id=r.user_id ORDER BY r.id DESC")});
@@ -275,7 +306,14 @@ export const server=http.createServer(async(req,res)=>{
     if(!invite.ok)return json(res,invite.configured?502:503,
      {error:invite.error||'Não consegui gerar o convite VIP.',vipChannelConfigured:telegramVip.enabled});
     return json(res,200,{ok:true,vipInviteLink:invite.link,vipChannelConfigured:true})}
-   if(p==='/api/admin/set-status'){await q('UPDATE users SET status=? WHERE id=?',[b.status,b.userId]);return json(res,200,{ok:true})}
+   if(p==='/api/admin/set-status'){
+    if(!['ACTIVE','SUSPENDED'].includes(b.status))return json(res,400,{error:'Estado inválido.'});
+    const target=(await q('SELECT * FROM users WHERE id=?',[b.userId]))[0];
+    if(!target)return json(res,404,{error:'Utilizador não encontrado.'});
+    if(target.role==='ADMIN')return json(res,400,{error:'O administrador não pode ser suspenso.'});
+    await q('UPDATE users SET status=? WHERE id=?',[b.status,b.userId]);
+    if(b.status==='SUSPENDED')await q('DELETE FROM sessions WHERE user_id=?',[b.userId]).catch(()=>{});
+    return json(res,200,{ok:true})}
   }
   // static
   // flat: estáticos na raiz, só whitelist (nunca servir server.js, data.db, .env)

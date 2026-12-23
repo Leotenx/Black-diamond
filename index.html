@@ -79,6 +79,28 @@ header{box-shadow:0 10px 34px rgba(0,0,0,.4)}
 #bgChart{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:.5}
 .wrap,footer{position:relative;z-index:1}
 @media(prefers-reduced-motion:reduce){#bgChart{display:none}}
+
+/* Admin profissional */
+.admin-head{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.admin-head h2{margin:0}
+.admin-nav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.admin-nav button{padding:8px 16px;font-size:13px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}
+.kpi{background:rgba(10,10,18,.72);border:1px solid rgba(212,175,55,.3);border-radius:18px;padding:16px}
+.kpi b{display:block;font-size:30px;line-height:1.1;color:#e8c96a}
+.kpi span{color:#a8a29a;font-size:13px}
+.panel{background:rgba(10,10,18,.55);border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:18px;margin:14px 0}
+.panel h3{margin:0 0 10px}
+.bars{display:flex;align-items:flex-end;gap:8px;height:110px;margin-top:10px}
+.bar{flex:1;text-align:center;color:#a8a29a;font-size:11px}
+.bar i{display:block;margin:0 auto 6px;width:70%;min-height:3px;border-radius:6px 6px 0 0;background:linear-gradient(180deg,#e8c96a,#7c3aed)}
+.badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;border:1px solid rgba(255,255,255,.25)}
+.badge.vip{color:#140f00;background:linear-gradient(135deg,#e8c96a,#b8912f);border:0}
+.badge.free{color:#cfc9ba}.badge.susp{color:#ff8a8a;border-color:rgba(255,92,92,.6)}
+.user-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,.08);padding:12px 0}
+.user-row button{padding:8px 14px;font-size:13px}
+.user-actions{display:flex;flex-wrap:wrap;gap:6px}
+@media(max-width:760px){.kpi b{font-size:24px}.user-row{flex-direction:column;align-items:flex-start}}
 </style></head><body>
 <header><img src="/logo.jpg" alt="BLACK DIAMOND"><div class="brand">BLACK DIAMOND<small>NOT EVERYONE GETS ACCESS</small></div>
 <button id="menuBtn" class="ghost" aria-label="Abrir menu" aria-expanded="false" aria-controls="mainNav" onclick="toggleMenu()">☰</button>
@@ -100,7 +122,7 @@ header{box-shadow:0 10px 34px rgba(0,0,0,.4)}
 <p><a href="https://t.me/Tenxinvestpublic" target="_blank" rel="noopener">📲 Telegram FREE — Tenxinvestpublic</a> ·
 Suporte: <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx</a></p></section>
 
-<section id="admin" class="card hidden"><h2>👑 Admin — pedidos VIP e utilizadores</h2><p id="adminMsg"></p><div id="adminBox">A carregar…</div></section>
+<section id="admin" class="card hidden"><div class="admin-head"><h2>👑 Admin</h2><button class="ghost" onclick="loadAdmin()">↻ Atualizar</button></div><p class="muted">Painel só do administrador: visualizações, utilizadores, pedidos VIP, journal e backtest.</p><p id="adminMsg"></p><div id="adminBox">A carregar…</div></section>
 
 <h2 id="sinais">Sinais XAU/USD &amp; BTC/USD</h2><p class="muted">FREE: 2 sinais/dia no grupo grátis do Telegram, sem radar · VIP pago: radar + operações só por padrão confirmado: tentativas nos dois ativos nas janelas diurnas (máx. 2 abertas, 1 por ativo), sem garantir quantidade nem TP3. Até 15 sinais/dia é teto, não promessa. Sem filtro de qualidade: abre quando um padrão das fotos/candles confirma na direção — zona oferta/procura + linha de tendência, AB=CD, 3 vales, triângulo, quebra de resistência, fundo em curva, Smart Money/BOS/liquidity, Fibonacci, rompimento forte, reteste/rejeição ou padrão de vela — e nenhum padrão confirmado está contra. Confiança/checklist são só informação. Mantêm-se blackout de notícias USD de alto impacto, dados válidos e limites de exposição. Gestão breakeven/trailing. Reversão confirmada fecha/avisa e o contrário só abre com padrão confirmado. Abre mais vezes e também perde mais vezes. Perdas podem acontecer. Sem garantia de resultado. BTC 24h, ouro 08:00–22:00 em dias úteis. Timeframes: 30m, 1h e 4h. Ouro: fonte primária OKX pública (XAU-USDT-SWAP); se cair para PAXG, o cartão avisa que os níveis podem diferir ~20–25 do XAUUSD da corretora. Clica em “Desbloquear” num sinal. Confidence score é uma pontuação técnica documentada — não é probabilidade de lucro.</p>
 <div class="grid" id="signals"></div>
@@ -290,18 +312,72 @@ async function unlock(i){const s=market[i];try{const d=await api('/api/unlock','
  <tr><td>Risco/Recompensa</td><td>${g.riskReward}</td></tr></table><p class="muted">${g.reasons.join(' · ')}</p>`;refreshMe();
  }catch(e){$('sig'+i).innerHTML='<p>'+e.message+'</p>';if(!me)show('auth')}}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function loadAdmin(){try{const d=await api('/api/admin/users');
+let adminData=null;
+function adminScroll(id){document.getElementById(id)?.scrollIntoView({behavior:'smooth',block:'start'})}
+function renderAdminUsers(filter=''){
+ const box=$('adminUsers');if(!box||!adminData)return;
+ const f=filter.trim().toLowerCase();
+ const users=adminData.users.filter(u=>!f||(u.name+' '+u.email+' '+u.role+' '+u.status).toLowerCase().includes(f));
+ box.innerHTML=users.length?users.map(u=>`<div class="user-row"><div><b>${esc(u.name)}</b> <span class="badge ${u.role==='VIP'||u.role==='ADMIN'?'vip':'free'}">${esc(u.role)}</span> ${u.status==='SUSPENDED'?'<span class="badge susp">SUSPENSO</span>':''}<br><span class="muted">${esc(u.email)}${u.created?' · registado '+esc(String(u.created).slice(0,10)):''}</span>`+
+ (u.invite_link?`<br><span class="muted">Convite VIP: <a href="${esc(u.invite_link)}" target="_blank" rel="noopener">${esc(u.invite_link)}</a></span>`:'')+
+ `</div><div class="user-actions">`+(u.role==='ADMIN'?'<span class="muted">👑 Dono</span>':
+ `<button onclick="setRole(${u.id},'VIP')">Ativar VIP</button><button class="ghost" onclick="setRole(${u.id},'FREE')">FREE</button>`+
+ (u.role==='VIP'?`<button class="ghost" onclick="vipInvite(${u.id})">Convite canal VIP</button>`:'')+
+ (u.status==='SUSPENDED'
+  ?`<button class="ghost" onclick="setStatus(${u.id},'ACTIVE')">Reativar</button>`
+  :`<button class="ghost" onclick="setStatus(${u.id},'SUSPENDED')">Suspender</button>`))+
+ `</div></div>`).join('')
+ :'<p class="muted">Nenhum utilizador corresponde à pesquisa.</p>'}
+async function setStatus(userId,status){
+ if(status==='SUSPENDED'&&!confirm('Suspender este utilizador? Ele deixa de conseguir entrar.'))return;
+ try{await api('/api/admin/set-status','POST',{userId,status});
+  $('adminMsg').textContent=status==='SUSPENDED'?'Utilizador suspenso.':'Utilizador reativado.';
+  await loadAdmin()}catch(e){$('adminMsg').textContent=e.message}}
+async function loadAdmin(){try{const d=await api('/api/admin/users');adminData=d;
  const pend=d.requests.filter(r=>r.status==='PENDING'),done=d.requests.filter(r=>r.status!=='PENDING');
- const st=d.vipStats;
- $('adminBox').innerHTML=(st?'<h3>📓 Journal VIP 5.0</h3><p class="muted">'+st.closed+' operações fechadas · TP3 '+st.TP3+' · SL '+st.SL+' · Breakeven '+st.BE+' · Stop protegido '+st.TRAIL+(st.avgResultR!==null?' · média bruta '+st.avgResultR+'R · total bruto '+st.totalResultR+'R':'')+(st.netTotalResultR!==null&&st.netTotalResultR!==undefined?' · líquido (custos estimados) '+st.netTotalResultR+'R em '+st.withCost+' operações':'')+' (registo real, passado não garante futuro)</p>'+(st.week?'<p class="muted">📅 Semana '+esc(st.week.weekStart)+' a '+esc(st.week.weekEnd)+': '+(st.week.closed?st.week.closed+' fechadas · ganhámos '+st.week.wins+' · perdemos '+st.week.losses+' · breakeven '+st.week.breakevens+(st.week.totalResultR!==null?' · total '+st.week.totalResultR+'R':''):'sem operações fechadas registadas esta semana')+' (journal real, sem números inventados)</p>':''):'')+
- '<h3>🔌 Ponte de execução (webhook)</h3><p class="muted">'+esc(d.execution?d.execution.note:'desligada')+'</p>'+
- '<h3>🧪 Backtest honesto (histórico público gratuito)</h3><p><button onclick="runBacktest(\'XAUUSD\',\'1h\')">Ouro 1h</button> <button class="ghost" onclick="runBacktest(\'BTCUSD\',\'1h\')">BTC 1h</button> <button class="ghost" onclick="runBacktest(\'XAUUSD\',\'30m\')">Ouro 30m</button> <button class="ghost" onclick="runBacktest(\'BTCUSD\',\'30m\')">BTC 30m</button></p><div id="backtestBox"><p class="muted">Walk-forward, mesmo filtro VIP, custos estimados incluídos. Passado não garante futuro.</p></div>'+
- '<h3>⏳ Pedidos VIP pendentes</h3>'+(pend.map(r=>`<p>${esc(r.name)} (${esc(r.email)}) <button onclick="setRole(${r.user_id},'VIP')">✅ Aceitar / Ativar VIP</button></p>`).join('')||'<p class="muted">Sem pedidos pendentes. Quando alguém pedir VIP, aparece aqui.</p>')+
- (done.length?'<h3>Pedidos tratados</h3>'+done.map(r=>`<p class="muted">${esc(r.name)} (${esc(r.email)}) — ${esc(r.status)}</p>`).join(''):'')+
- '<h3>Utilizadores</h3>'+d.users.map(u=>`<p>${esc(u.name)} · ${esc(u.email)} · <b>${esc(u.role)}</b> · ${esc(u.status)}`+
- (u.role==='ADMIN'?' 👑':` <button onclick="setRole(${u.id},'VIP')">Ativar VIP</button> <button class="ghost" onclick="setRole(${u.id},'FREE')">FREE</button>`)+
- (u.role==='VIP'?` <button class="ghost" onclick="vipInvite(${u.id})">Gerar convite canal VIP</button>`:'')+
- (u.invite_link?`<br><span class="muted">Convite canal VIP: <a href="${esc(u.invite_link)}" target="_blank" rel="noopener">${esc(u.invite_link)}</a></span>`:'')+'</p>').join('');
+ const st=d.vipStats,pv=d.pageViews;
+ const vip=d.users.filter(u=>u.role==='VIP').length;
+ const free=d.users.filter(u=>u.role==='FREE').length;
+ const susp=d.users.filter(u=>u.status==='SUSPENDED').length;
+ const todayStr=new Date().toLocaleDateString('en-CA',{timeZone:'Europe/Lisbon'});
+ const newToday=d.users.filter(u=>String(u.created||'').slice(0,10)===todayStr).length;
+ const kpi=(v,l)=>`<div class="kpi"><b>${v}</b><span>${l}</span></div>`;
+ const maxBar=pv&&pv.last7?Math.max(1,...pv.last7.map(x=>x.views)):1;
+ $('adminBox').innerHTML=
+ '<div class="admin-nav"><button class="ghost" onclick="adminScroll(\'adminViews\')">👁 Visualizações</button><button class="ghost" onclick="adminScroll(\'adminRequests\')">⏳ Pedidos VIP ('+pend.length+')</button><button class="ghost" onclick="adminScroll(\'adminUsersPanel\')">👥 Utilizadores</button><button class="ghost" onclick="adminScroll(\'adminJournal\')">📓 Journal</button><button class="ghost" onclick="adminScroll(\'adminBacktest\')">🧪 Backtest</button></div>'+
+ '<div class="kpis">'+
+  kpi(pv?pv.today:'—','👁 Visualizações hoje')+
+  kpi(pv?pv.uniquesToday:'—','Visitantes únicos hoje')+
+  kpi(pv?pv.total:'—','Visualizações total')+
+  kpi(pv?pv.uniquesTotal:'—','Visitantes únicos total')+
+  kpi(d.users.length,'Utilizadores registados')+
+  kpi(vip,'💎 VIP ativos')+
+  kpi(free,'FREE')+
+  kpi(pend.length,'⏳ Pedidos VIP pendentes')+
+  kpi(newToday,'Registos hoje')+
+  kpi(d.unlocksToday??'—','Sinais desbloqueados hoje')+
+ '</div>'+
+ '<div class="panel" id="adminViews"><h3>👁 Visualizações da página (só Admin)</h3>'+
+ (pv?'<p class="muted">Hoje ('+esc(pv.day)+'): <b>'+pv.today+'</b> visualizações · <b>'+pv.uniquesToday+'</b> visitantes únicos · Total: <b>'+pv.total+'</b> · <b>'+pv.uniquesTotal+'</b> únicos. Conta a partir da ativação; as tuas visitas de Admin não contam.</p>'+
+  (pv.last7?'<div class="bars">'+pv.last7.map(x=>`<div class="bar"><i style="height:${Math.max(3,Math.round(x.views/maxBar*72))}px"></i>${x.views}<br>${esc(x.day.slice(5))}</div>`).join('')+'</div><p class="muted">Últimos 7 dias (visualizações por dia).</p>':'')
+ :'<p class="muted">Visualizações indisponíveis neste momento.</p>')+'</div>'+
+ '<div class="panel" id="adminRequests"><h3>⏳ Pedidos VIP pendentes ('+pend.length+')</h3>'+
+ (pend.map(r=>`<div class="user-row"><div><b>${esc(r.name)}</b><br><span class="muted">${esc(r.email)}${r.created?' · '+esc(String(r.created).slice(0,10)):''}</span></div><button onclick="setRole(${r.user_id},'VIP')">✅ Aceitar / Ativar VIP</button></div>`).join('')||'<p class="muted">Sem pedidos pendentes. Quando alguém pedir VIP, aparece aqui. VIP vitalício: 160 € via @leotenx; só ativar depois de confirmar o pagamento.</p>')+
+ (done.length?'<p class="muted">Pedidos tratados: '+done.length+'</p>':'')+'</div>'+
+ '<div class="panel" id="adminUsersPanel"><h3>👥 Utilizadores ('+d.users.length+')</h3>'+
+ '<p class="muted">💎 VIP '+vip+' · FREE '+free+(susp?' · suspensos '+susp:'')+' · referência VIP ativos: '+(vip*160)+' € (contas VIP × 160 €, não é registo de pagamentos)</p>'+
+ '<input id="adminSearch" placeholder="Pesquisar nome, e-mail, VIP, FREE…" oninput="renderAdminUsers(this.value)">'+
+ '<div id="adminUsers"></div></div>'+
+ '<div class="panel" id="adminJournal"><h3>📓 Journal VIP 5.0</h3>'+
+ (st?'<div class="kpis">'+kpi(st.closed,'Operações fechadas')+kpi(st.TP3,'TP3')+kpi(st.SL,'SL')+kpi(st.BE,'Breakeven')+kpi(st.TRAIL,'Stop protegido')+
+  kpi(st.totalResultR!==null?st.totalResultR+'R':'—','Total bruto')+
+  kpi(st.netTotalResultR!==null&&st.netTotalResultR!==undefined?st.netTotalResultR+'R':'—','Total líquido (custos estimados)')+'</div>'+
+  '<p class="muted">Média bruta '+(st.avgResultR!==null?st.avgResultR+'R':'—')+' · registo real, passado não garante futuro.</p>'+
+  (st.week?'<p class="muted">📅 Semana '+esc(st.week.weekStart)+' a '+esc(st.week.weekEnd)+': '+(st.week.closed?st.week.closed+' fechadas · ganhámos '+st.week.wins+' · perdemos '+st.week.losses+' · breakeven '+st.week.breakevens+(st.week.totalResultR!==null?' · total '+st.week.totalResultR+'R':''):'sem operações fechadas registadas esta semana')+' (journal real, sem números inventados)</p>':'')
+ :'<p class="muted">Journal indisponível neste momento.</p>')+
+ '<p class="muted">🔌 Ponte de execução (webhook): '+esc(d.execution?d.execution.note:'desligada')+' · Canal VIP Telegram: '+(d.vipChannelConfigured?'configurado ✅':'não configurado ⚠️')+'</p></div>'+
+ '<div class="panel" id="adminBacktest"><h3>🧪 Backtest honesto (histórico público gratuito)</h3><p><button onclick="runBacktest(\'XAUUSD\',\'1h\')">Ouro 1h</button> <button class="ghost" onclick="runBacktest(\'BTCUSD\',\'1h\')">BTC 1h</button> <button class="ghost" onclick="runBacktest(\'XAUUSD\',\'30m\')">Ouro 30m</button> <button class="ghost" onclick="runBacktest(\'BTCUSD\',\'30m\')">BTC 30m</button></p><div id="backtestBox"><p class="muted">Walk-forward, mesmo motor, custos estimados incluídos. Passado não garante futuro.</p></div></div>';
+ renderAdminUsers();
  }catch(e){$('adminBox').textContent=e.message}}
 async function runBacktest(asset,tf){const box=$('backtestBox');box.innerHTML='<p class="muted">A correr backtest com histórico público… pode demorar.</p>';
  try{const d=await api('/api/admin/backtest?asset='+asset+'&tf='+tf);const b=d.backtest;
@@ -366,6 +442,7 @@ async function loadPlan(){if(!isVip()){$('planBox').innerHTML='<p>🔒 Radar e p
    '<p><b>'+esc(p.recommendation)+'</b></p>';
  }catch(e){$('planBox').innerHTML='<p>'+esc(e.message)+'</p>'}}
 
+fetch('/api/page-view',{method:'POST',keepalive:true}).catch(()=>{});
 refreshMe().catch(()=>applyRadarAccess());loadMarket();loadNews();setInterval(loadMarket,120000);setInterval(loadNews,300000);setInterval(loadRadar,300000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
 </script><canvas id="bgChart" aria-hidden="true"></canvas>
