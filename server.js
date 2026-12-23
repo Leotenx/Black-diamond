@@ -6,6 +6,7 @@ import {createMarketData,sourceClassFor} from './market-data.js';
 import {startTelegramCopier} from './telegram-copier.js';
 import {createTelegramVip} from './telegram-vip.js';
 import {runBacktest} from './backtest.js';
+import {buildRadar,buildMacroBriefing,buildOperationalPlan} from './radar.js';
 const root=path.dirname(fileURLToPath(import.meta.url)); // flat: tudo na raiz
 const PORT=process.env.PORT||3000, ADMIN=(process.env.ADMIN_EMAIL||'Yakusaladeira6@hotmail.com').toLowerCase();
 
@@ -174,6 +175,21 @@ export const server=http.createServer(async(req,res)=>{
     vipInviteLink,vipChannelConfigured:telegramVip.enabled})}
   if(p==='/api/market'){return json(res,200,{version:BOT_VERSION,signals:await signals(),at:new Date().toISOString()})}
   if(p==='/api/news'){const[news,calendar]=await Promise.all([newsService.getNews(),newsService.getCalendar()]);return json(res,200,{version:BOT_VERSION,news,calendar,at:new Date().toISOString()})}
+  // Radar/briefing/plano (22 dez): só XAU/BTC, dados reais do motor +
+  // notícias/calendário reais. Sem capital/risco do utilizador, o plano
+  // não inventa tamanho de posição.
+  if(p==='/api/radar'){const[all,news,calendar]=await Promise.all([signals(),newsService.getNews(),newsService.getCalendar()]);
+   const now=Date.now();
+   return json(res,200,{version:BOT_VERSION,at:new Date(now).toISOString(),
+    radar:buildRadar(all,news,calendar,now),briefing:buildMacroBriefing(news,calendar,now),
+    plans:all.filter(x=>!x.unavailable).map(x=>buildOperationalPlan(x,{calendar,now}))})}
+  if(p==='/api/plan'&&req.method==='POST'){const{signalId,capital,riskPct}=await body(req);
+   const cap=Number(capital),risk=Number(riskPct);
+   if(!(cap>0)||!(risk>0)||risk>100)return json(res,400,{error:'Indica capital (>0) e risco por operação em % (0–100).'});
+   const[all,calendar]=await Promise.all([signals(),newsService.getCalendar()]);
+   const sig=all.find(x=>x.id===signalId);
+   if(!sig)return json(res,404,{error:'Sinal já não está ativo. Atualiza a página.'});
+   return json(res,200,{version:BOT_VERSION,plan:buildOperationalPlan(sig,{capital:cap,riskPct:risk,calendar,now:Date.now()})})}
   if(p==='/api/unlock'&&req.method==='POST'){const u=await user(req);if(!u)return json(res,401,{error:'Faz login primeiro.'});
    const{signalId}=await body(req);
    const already=(await q('SELECT 1 AS x FROM unlocks WHERE user_id=? AND signal_id=?',[u.id,signalId]))[0];
