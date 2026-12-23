@@ -1066,8 +1066,14 @@ export function createTelegramVip(options = {}) {
     if (tradeClass && chartClass && tradeClass !== chartClass) {
       throw new Error(`fonte da foto (${source}) difere da fonte da operação (${trade.source})`);
     }
+    // Etiquetas BUY/SELL só do journal real deste ativo/timeframe
+    // (inclui esta operação, já registada). Se a leitura falhar, a
+    // foto sai só com o momento confirmado desta operação.
+    const markers = await getJournalMarkers(trade.asset, trade.timeframe)
+      .catch(() => []);
     const png = renderTradeChartPng({ trade, candles, outcome,
-                                      currentPrice: price, source, sourceWarning });
+                                      currentPrice: price, source, sourceWarning,
+                                      markers });
     const fields = {
       chat_id: Number(channelId),
       caption: formatChartCaption(trade, outcome, price, source, sourceWarning),
@@ -1107,6 +1113,30 @@ export function createTelegramVip(options = {}) {
       `black-diamond-${String(trade.asset).toLowerCase()}-encerrada-${outcome.toLowerCase()}.png`);
     log(`imagem OPERAÇÃO ENCERRADA enviada (${outcome}): ${trade.asset} ${trade.timeframe} ${trade.direction} entry ${trade.entry}.`);
     return true;
+  }
+
+
+  // Etiquetas BUY/SELL dos gráficos: só operações reais já registadas
+  // no journal (telegram_vip_trades), na hora de abertura guardada.
+  // Nunca derivadas do indicador atual nem deslocadas depois (sem
+  // repaint): operação que não abriu no VIP não ganha etiqueta.
+  // Devolve só direção + hora (sem Entry/SL/TP) para o gráfico do site.
+  async function getJournalMarkers(asset, timeframe, limit = 50) {
+    try {
+      await ensureTables();
+      const rows = await q(
+        `SELECT signal_id, direction, entry, created_at, status, outcome
+           FROM telegram_vip_trades
+          WHERE asset=? AND timeframe=? AND created_at IS NOT NULL
+          ORDER BY created_at DESC LIMIT ?`,
+        [asset, timeframe, Math.max(1, Math.min(100, Number(limit) || 50))]);
+      return rows
+        .filter((r) => ['BUY', 'SELL'].includes(r.direction) &&
+                       Number.isFinite(Date.parse(r.created_at || '')))
+        .map((r) => ({ signalId: r.signal_id, direction: r.direction,
+                       entry: Number(r.entry), at: r.created_at,
+                       status: r.status, outcome: r.outcome || null }));
+    } catch { return []; }
   }
 
   async function getStats() {
@@ -1663,7 +1693,7 @@ export function createTelegramVip(options = {}) {
   const api = {
     enabled, channelId, publishEnabled,
     createInviteForUser, getInviteForUser, revokeInviteForUser,
-    publishDue, monitorTrades, start, stop, getStats,
+    publishDue, monitorTrades, start, stop, getStats, getJournalMarkers,
     executionStatus: () => executionBridge.status(),
     config: { enabled, channelId, publishEnabled, chartEnabled, timeZone },
   };

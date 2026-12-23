@@ -2,7 +2,10 @@
 //
 // Desenha um PNG 1200x760 sem dependências (raster próprio + zlib do Node):
 // velas verdes/vermelhas REAIS da fonte pública que gerou/acompanhou o
-// sinal, zona verde de lucro (Entry→TP3), zona vermelha de stop
+// sinal, etiquetas BUY (verde, abaixo) / SELL (vermelho, acima) só de
+// operações reais do journal VIP (hora de abertura registada, sem
+// repaint: a etiqueta nunca se move nem é inventada a partir do
+// indicador atual), zona verde de lucro (Entry→TP3), zona vermelha de stop
 // (Entry→SL) e linhas Entry/TP1/TP2/TP3/SL com os preços. Na foto do
 // fecho, uma seta bem visível a dizer COMPLETO aponta para o ponto de
 // fecho real (última vela/preço de fecho). Nunca inventa preços: sem
@@ -257,9 +260,68 @@ export function chartFooterLines(source, long, sourceWarning = null) {
                : 'SELL: TP ABAIXO DA ENTRY, SL ACIMA'];
 }
 
+
+// Etiquetas BUY/SELL: só momentos reais confirmados do journal.
+// Cada marcador tem de trazer direção e hora de abertura registada
+// (created_at); sem isso é descartado. Fora da janela de velas
+// desenhada também não aparece (nada de etiquetas deslocadas para a
+// vela errada). Deduplica por signal_id ou hora+direção e limita às
+// mais recentes para o gráfico continuar legível.
+export function journalMarkers(markers, candles, max = 12) {
+  const clean = Array.isArray(candles) ? candles : [];
+  if (!clean.length || !Array.isArray(markers)) return [];
+  const firstT = num(clean[0]?.t);
+  const lastT = num(clean.at(-1)?.t);
+  if (firstT === null || lastT === null) return [];
+  const step = clean.length > 1 && num(clean[1]?.t) !== null
+    ? Math.abs(clean[1].t - clean[0].t) : 0;
+  const seen = new Set();
+  const out = [];
+  for (const m of markers) {
+    const direction = m?.direction === 'BUY' || m?.direction === 'SELL'
+      ? m.direction : null;
+    const rawAt = m?.at ?? m?.created_at ?? m?.createdAt ?? m?.t;
+    const at = typeof rawAt === 'number' ? rawAt : Date.parse(rawAt || '');
+    if (!direction || !Number.isFinite(at)) continue;
+    if (at < firstT || at > lastT + step) continue;
+    const key = m?.signal_id || m?.signalId || `${at}:${direction}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    let idx = 0;
+    clean.forEach((c, i) => { if (num(c?.t) !== null && c.t <= at) idx = i; });
+    out.push({ direction, at, candleIndex: idx,
+               entry: num(m?.entry) });
+  }
+  return out.sort((a, b) => a.at - b.at).slice(-max);
+}
+
+function drawDirectionLabel(img, cx, anchorY, direction, plot) {
+  const buy = direction === 'BUY';
+  const color = buy ? COLORS.green : COLORS.red;
+  const scale = 3;
+  const labelW = img.textWidth(direction, scale) + 22;
+  const labelH = 34;
+  const x0 = Math.max(plot.x0 + 4, Math.min(plot.x1 - labelW - 4, cx - labelW / 2));
+  // BUY abaixo da vela (seta para cima); SELL acima (seta para baixo).
+  let y0 = buy ? anchorY + 16 : anchorY - 16 - labelH;
+  y0 = Math.max(plot.y0 + 4, Math.min(plot.y1 - labelH - 4, y0));
+  const tipY = buy ? y0 - 12 : y0 + labelH + 12;
+  // Ponteiro triangular até à vela.
+  for (let i = 0; i <= 12; i++) {
+    const half = Math.round(9 * (1 - i / 12));
+    const yy = buy ? y0 - i : y0 + labelH + i;
+    img.rect(cx - half, yy, cx + half, yy, color);
+  }
+  img.rect(x0, y0, x0 + labelW, y0 + labelH, color);
+  img.frame(x0, y0, x0 + labelW, y0 + labelH, COLORS.white, 2);
+  img.text(direction, x0 + 11, y0 + 7, COLORS.white, scale);
+  return { x0, y0, labelW, labelH, tipY };
+}
+
 export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
                                       outcome = 'OPEN', currentPrice = null,
-                                      source = null, sourceWarning = null } = {}) {
+                                      source = null, sourceWarning = null,
+                                      markers = null } = {}) {
   const trade = normalizeTrade(rawTrade);
   const candles = cleanCandles(rawCandles);
   const assetLabel = trade.asset === 'BTCUSD' ? 'BTC/USD' : 'XAU/USD';
@@ -353,6 +415,7 @@ export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
     }
   }
 
+
   // Linhas dos níveis + etiquetas com preço (à direita, sem sobrepor muito).
   const labelYs = [];
   for (const level of levels) {
@@ -370,6 +433,20 @@ export function renderTradeChartPng({ trade: rawTrade, candles: rawCandles,
 
   // Preço atual (último fecho real / preço do fecho).
   img.hline(X0, X1, y(nowPrice), COLORS.cyan, { thick: 2, dash: 5, alpha: 0.9 });
+
+  // Etiquetas BUY/SELL do journal real (abertura registada). Sem
+  // marcadores passados, a própria operação desta foto — que já está
+  // no journal quando a foto sai — é o único momento confirmado.
+  const markerSource = Array.isArray(markers) && markers.length ? markers
+    : (trade.createdAt ? [{ direction: trade.direction, at: trade.createdAt,
+                             entry: trade.entry }] : []);
+  for (const marker of journalMarkers(markerSource, candles)) {
+    const candle = candles[marker.candleIndex];
+    const cx = X0 + slotW * (marker.candleIndex + 0.5);
+    const anchorY = marker.direction === 'BUY' ? y(candle.l) : y(candle.h);
+    drawDirectionLabel(img, cx, anchorY, marker.direction,
+                       { x0: X0, x1: X1, y0: Y0, y1: Y1 });
+  }
 
   // Fecho: seta grande a dizer COMPLETO, a apontar para o ponto de fecho
   // real — última vela desenhada, no preço de fecho (currentPrice quando

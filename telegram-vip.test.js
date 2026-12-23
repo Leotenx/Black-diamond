@@ -1422,3 +1422,29 @@ test('Smart Money confirmado na mensagem; contra retém, a formar não veta', ()
   assert.doesNotMatch(assessVipMoment(forming).reasons.join(';'),
                       /Smart Money confirmado contra/);
 });
+
+test('etiquetas BUY/SELL vêm só do journal real (sem repaint/inventar)', async () => {
+  const q = memoryQ();
+  const { vip } = makeVip({ q });
+  assert.deepEqual(await vip.getJournalMarkers('XAUUSD', '30m'), []);
+  await q(`INSERT INTO telegram_vip_trades(signal_id,day,slot,asset,timeframe,
+             direction,entry,stop_loss,tp1,tp2,tp3,status,created_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          ['sig-buy-1', '2026-12-23', 1, 'XAUUSD', '30m', 'BUY',
+           2650.5, 2640.1, 2660.9, 2671.3, 2681.7, 'ACTIVE',
+           '2026-12-23T10:00:00.000Z']);
+  await q(`INSERT INTO telegram_vip_trades(signal_id,day,slot,asset,timeframe,
+             direction,entry,stop_loss,tp1,tp2,tp3,status,created_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          ['sig-btc-1', '2026-12-23', 2, 'BTCUSD', '30m', 'SELL',
+           90000, 91000, 89000, 88000, 87000, 'CLOSED',
+           '2026-12-23T11:00:00.000Z']);
+  const gold = await vip.getJournalMarkers('XAUUSD', '30m');
+  assert.equal(gold.length, 1);
+  assert.equal(gold[0].direction, 'BUY');
+  assert.equal(gold[0].at, '2026-12-23T10:00:00.000Z');
+  // Outro ativo/timeframe não mistura etiquetas.
+  assert.deepEqual(await vip.getJournalMarkers('XAUUSD', '1h'), []);
+  const btc = await vip.getJournalMarkers('BTCUSD', '30m');
+  assert.deepEqual(btc.map((m) => m.direction), ['SELL']);
+});

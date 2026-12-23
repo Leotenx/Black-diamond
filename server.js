@@ -88,7 +88,13 @@ async function signals(){
  for(const asset of['XAUUSD','BTCUSD'])for(const tf of['30m','1h','4h']){
   try{const{candles:cs,source,sourceClass,sourceWarning}=await candles(asset,tf);
    // Indicadores na última vela fechada; entrada no preço real atual.
-   out.push({...analyze(asset,tf,cs,{now}),source,sourceClass,sourceWarning,candles:cs.slice(-80)})}
+   // Etiquetas BUY/SELL do gráfico do site: só operações reais do
+   // journal VIP (direção+hora de abertura, sem Entry/SL/TP públicos
+   // e sem repaint). Journal indisponível = sem etiquetas, nunca
+   // etiquetas inventadas a partir do indicador atual.
+   const markers=await telegramVip.getJournalMarkers(asset,tf)
+     .then(ms=>ms.map(m=>({direction:m.direction,at:m.at}))).catch(()=>[]);
+   out.push({...analyze(asset,tf,cs,{now}),source,sourceClass,sourceWarning,candles:cs.slice(-80),markers})}
   catch(e){out.push({asset,timeframe:tf,unavailable:true,error:e.message})}
  }
  return out;

@@ -168,3 +168,37 @@ test('imagem OPERAÇÃO ENCERRADA: ganhámos/perdemos/breakeven só pelo R real'
     assert.ok(hasColor(img, [212, 175, 55]), 'dourado BLACK DIAMOND');
   }
 });
+
+test('etiquetas BUY/SELL só de momentos reais do journal, sem repaint', async () => {
+  const { journalMarkers } = await import('./trade-chart.js');
+  const cs = sampleCandles(80);
+  const t0 = cs[0].t;
+  const markers = [
+    { signalId: 'a', direction: 'BUY', at: new Date(t0 + 10 * 900000).toISOString(), entry: 3600 },
+    { signalId: 'b', direction: 'SELL', at: new Date(t0 + 40 * 900000).toISOString(), entry: 3610 },
+    { signalId: 'a', direction: 'BUY', at: new Date(t0 + 10 * 900000).toISOString() }, // duplicado
+    { direction: 'BUY' }, // sem hora registada: fora
+    { direction: 'LONG', at: new Date(t0 + 20 * 900000).toISOString() }, // direção inválida
+    { direction: 'SELL', at: new Date(t0 - 900000).toISOString() }, // antes da janela
+    { direction: 'BUY', at: new Date(t0 + 200 * 900000).toISOString() }, // depois da janela
+  ];
+  const got = journalMarkers(markers, cs);
+  assert.deepEqual(got.map((m) => [m.direction, m.candleIndex]),
+                   [['BUY', 10], ['SELL', 40]]);
+  assert.deepEqual(journalMarkers(null, cs), []);
+  assert.deepEqual(journalMarkers(markers, []), []);
+
+  // Com marcadores reais a foto muda (etiquetas desenhadas); sem
+  // marcadores nem hora da operação, nenhuma etiqueta é inventada.
+  const withLabels = renderTradeChartPng({
+    trade: sellTrade, candles: cs, outcome: 'OPEN', markers,
+  });
+  const noTime = { ...sellTrade, created_at: null };
+  const without = renderTradeChartPng({
+    trade: noTime, candles: cs, outcome: 'OPEN', markers: [],
+  });
+  assert.ok(!withLabels.equals(without));
+  // A própria operação confirmada ganha a sua etiqueta mesmo sem lista.
+  const own = renderTradeChartPng({ trade: sellTrade, candles: cs, outcome: 'OPEN' });
+  assert.ok(!own.equals(without));
+});

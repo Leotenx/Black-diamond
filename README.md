@@ -327,3 +327,32 @@ volume, níveis e estrutura.
   (`InpAllowReal=false`), lote fixo pequeno configurável, SL/TP,
   parciais/breakeven/trailing protegido, magic number, sem
   credenciais no código.
+
+## Etiquetas BUY/SELL nos gráficos (23 dez 2026)
+As fotos do gráfico VIP (abertura e fecho) e os gráficos do site mostram
+etiquetas **BUY verde abaixo da vela** e **SELL vermelho acima da vela**
+só de operações reais já registadas no journal VIP
+(`telegram_vip_trades`), na hora de abertura guardada. Sem repaint: a
+etiqueta nunca se move, não é derivada do indicador atual e operação
+que não abriu no VIP não ganha etiqueta. No site, `/api/market` expõe
+só direção+hora de cada marcador (sem Entry/SL/TP públicos).
+
+## Aba Aprendizagem para principiantes (23 dez 2026, expandida)
+O site passa a ter a aba **Aprendizagem** (`#aprendizagem`) para quem
+começa do zero e também para quem já sabe, em 11 secções: o que é a
+BLACK DIAMOND, BUY/SELL, Entry, SL, TP1/TP2/TP3, breakeven, spread e
+confidence score; **lotes** XAUUSD (contrato comum 1.00 = 100 onças)
+e BTCUSD (1.00 = 1 BTC) com tabelas de valor por movimento em dólar,
+fórmula de risco, conversão ilustrativa para euro e margem — sempre
+com aviso de que contrato/valores variam por corretora e devem ser
+confirmados na especificação do símbolo; **três diagramas SVG
+próprios** (não são capturas reais) do MT5 no computador, no telemóvel
+e da janela Nova Ordem, com botões BUY/SELL, posições abertas
+(Trade/Negociação) e histórico/recentes; **copiar no momento certo**
+(nem cedo, nem perseguir preço) e resumo rápido para experientes;
+checklist antes de copiar; passo a passo para copiar uma operação no
+**MetaTrader 5**, gestão em TP1/TP2/TP3, risco/alavancagem/margem,
+erros comuns e FAQ. **Demo primeiro**, aviso PAXG para não copiar
+níveis desalinhados, nunca partilhar palavra-passe e sem promessas de
+resultado. É conteúdo educativo estático: não muda o filtro VIP, a
+frequência de aberturas nem executa ordens.
