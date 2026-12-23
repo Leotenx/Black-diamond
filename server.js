@@ -195,15 +195,27 @@ export const server=http.createServer(async(req,res)=>{
    return json(res,200,{html:fs.readFileSync(fp,'utf8')})}
   if(p==='/api/market'){return json(res,200,{version:BOT_VERSION,signals:(await signals()).map(publicSignal),at:new Date().toISOString()})}
   if(p==='/api/news'){const[news,calendar]=await Promise.all([newsService.getNews(),newsService.getCalendar()]);return json(res,200,{version:BOT_VERSION,news,calendar,at:new Date().toISOString()})}
-  // Radar/briefing/plano (22 dez): só XAU/BTC, dados reais do motor +
-  // notícias/calendário reais. Sem capital/risco do utilizador, o plano
-  // não inventa tamanho de posição.
-  if(p==='/api/radar'){const[all,news,calendar]=await Promise.all([signals(),newsService.getNews(),newsService.getCalendar()]);
+  // Radar/briefing/plano: SÓ VIP pago (regra 23 dez) — FREE não tem
+  // radar, só 2 sinais/dia e o grupo grátis do Telegram. Gate no
+  // servidor (não só esconder no site): anónimo 401, FREE 403, e
+  // nenhum dado do radar sai antes da verificação.
+  if(p==='/api/radar'){
+   const u=await user(req);res.setHeader('Cache-Control','no-store');
+   if(!u)return json(res,401,{error:'Faz login primeiro. O radar é só para VIP pago. FREE: 2 sinais/dia no grupo grátis do Telegram, sem radar.'});
+   if(u.role!=='VIP'&&u.role!=='ADMIN')
+    return json(res,403,{error:'Radar só para VIP pago. FREE: 2 sinais/dia no grupo grátis do Telegram, sem radar. VIP vitalício 160 €: mensagem a @leotenx.'});
+   const[all,news,calendar]=await Promise.all([signals(),newsService.getNews(),newsService.getCalendar()]);
    const now=Date.now();
    return json(res,200,{version:BOT_VERSION,at:new Date(now).toISOString(),
     radar:buildRadar(all,news,calendar,now),briefing:buildMacroBriefing(news,calendar,now),
     plans:all.filter(x=>!x.unavailable).map(x=>buildOperationalPlan(x,{calendar,now,revealLevels:false}))})}
-  if(p==='/api/plan'&&req.method==='POST'){const{signalId,capital,riskPct,eurUsd}=await body(req);
+  if(p==='/api/plan'&&req.method==='POST'){
+   // Plano operacional vai com o radar: também só VIP pago.
+   const pu=await user(req);res.setHeader('Cache-Control','no-store');
+   if(!pu)return json(res,401,{error:'Faz login primeiro. Radar e plano operacional são só para VIP pago.'});
+   if(pu.role!=='VIP'&&pu.role!=='ADMIN')
+    return json(res,403,{error:'Radar e plano operacional só para VIP pago. FREE: 2 sinais/dia no grupo grátis do Telegram, sem radar.'});
+   const{signalId,capital,riskPct,eurUsd}=await body(req);
    const cap=Number(capital),risk=Number(riskPct),fx=Number(eurUsd);
    if(!(cap>0)||!(risk>0)||risk>100)return json(res,400,{error:'Indica capital (>0) e risco por operação em % (0–100).'});
    if(!(fx>0.2&&fx<5))return json(res,400,{error:'Indica a cotação EUR/USD atual (ex.: 1.05) para converter o risco em euros.'});

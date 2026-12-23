@@ -125,3 +125,25 @@ test('plano: lote mínimo, arredonda para baixo e EUR/USD obrigatório no cálcu
     { capital: 10000, riskPct: 1, calendar, now: NOW });
   assert.equal(semFx.position.lot, null);
 });
+
+test('radar só VIP pago: gate no servidor e no site, FREE sem radar', () => {
+  const server = fs.readFileSync(new URL('./server.js', import.meta.url), 'utf8');
+  // Gate antes de buscar sinais/notícias: anónimo 401, FREE 403.
+  const radarGate = server.indexOf("if(p==='/api/radar'){");
+  const radarFetch = server.indexOf('buildRadar(all', radarGate);
+  assert.ok(radarGate > 0 && radarFetch > radarGate);
+  const gateBlock = server.slice(radarGate, radarFetch);
+  assert.match(gateBlock, /401/);
+  assert.match(gateBlock, /403/);
+  assert.match(gateBlock, /role!=='VIP'&&u\.role!=='ADMIN'/);
+  assert.match(gateBlock, /sem radar/);
+  // Plano operacional (mesmo pacote do radar) também só VIP.
+  assert.match(server, /Radar e plano operacional só para VIP pago/);
+  const html = fs.readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+  assert.match(html, /id="radarLocked"/);
+  assert.match(html, /id="radarVip" class="hidden"/, 'radar escondido por defeito');
+  assert.match(html, /FREE não tem radar/);
+  assert.match(html, /2 sinais por dia/);
+  assert.match(html, /Tenxinvestpublic/, 'grupo grátis continua para FREE');
+  assert.match(html, /if\(!isVip\(\)\)\{applyRadarAccess\(\);return\}/, 'FREE/anon não chama /api/radar');
+});

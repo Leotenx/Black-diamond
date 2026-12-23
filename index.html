@@ -82,11 +82,11 @@ header{box-shadow:0 10px 34px rgba(0,0,0,.4)}
 </style></head><body>
 <header><img src="/logo.jpg" alt="BLACK DIAMOND"><div class="brand">BLACK DIAMOND<small>NOT EVERYONE GETS ACCESS</small></div>
 <button id="menuBtn" class="ghost" aria-label="Abrir menu" aria-expanded="false" aria-controls="mainNav" onclick="toggleMenu()">☰</button>
-<nav id="mainNav"><a href="#sinais">Sinais</a><a href="#radar">Radar</a><a href="#aprendizagem">Aprendizagem</a><a href="#noticias">Notícias</a><a href="#planos">Planos</a><a id="adminLink" href="#admin" class="hidden" onclick="show('admin');loadAdmin();return false">👑 Admin</a><span id="who"></span>
+<nav id="mainNav"><a href="#sinais">Sinais</a><a href="#radar" id="radarNav">Radar 🔒 VIP</a><a href="#aprendizagem">Aprendizagem</a><a href="#noticias">Notícias</a><a href="#planos">Planos</a><a id="adminLink" href="#admin" class="hidden" onclick="show('admin');loadAdmin();return false">👑 Admin</a><span id="who"></span>
 <button class="ghost" onclick="show('auth')">Entrar</button><button onclick="show('auth')">Começar</button><button class="ghost hidden" id="logoutBtn" onclick="logout()">Sair</button></nav></header>
 <div class="wrap">
 <section class="hero"><span class="pill">BLACK DIAMOND 5.0</span><img src="/logo.jpg" alt="Diamante dourado"><h1>Inteligência de mercado,<br><span class="grad">sem ruído.</span></h1><p class="slogan">NOT EVERYONE GETS ACCESS</p>
-<p class="sub">Análise profissional de XAU/USD e BTC/USD em 30m, 1h e 4h — radar, briefing macro, plano operacional e aprendizagem, com verdade no journal: só conta o que tocou mesmo.</p>
+<p class="sub">Análise profissional de XAU/USD e BTC/USD em 30m, 1h e 4h — radar, briefing macro e plano operacional só para VIP pago, aprendizagem básica grátis, com verdade no journal: só conta o que tocou mesmo.</p>
 <p class="cta"><button class="gold" onclick="show('auth')">Começar grátis</button> <button class="ghost" onclick="document.getElementById('planos').scrollIntoView()">Explorar VIP</button></p>
 <p class="muted" id="status">A carregar mercado…</p></section>
 
@@ -102,11 +102,17 @@ Suporte: <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx<
 
 <section id="admin" class="card hidden"><h2>👑 Admin — pedidos VIP e utilizadores</h2><p id="adminMsg"></p><div id="adminBox">A carregar…</div></section>
 
-<h2 id="sinais">Sinais XAU/USD &amp; BTC/USD</h2><p class="muted">FREE: 2 sinais/dia · VIP qualidade: tentativas nos dois ativos nas janelas diurnas e poucas operações de qualidade (máx. 2 abertas, 1 por ativo), sem garantir quantidade nem TP3. Até 15 sinais/dia é teto, não promessa. Só abre com confiança ≥68, checklist pelo menos 4/6 a favor e no máx. 1 contra, confluência 3/4 E estrutura a favor, tendência EMA50/MACD e timeframe maior alinhados, gatilho de vela fechada, estrutura não contra e travas de segurança — RSI extremo, preço esticado, resistência/suporte colado, timeframe maior contra, blackout de notícias USD de alto impacto e dados desatualizados. Gestão breakeven/trailing. Reversão confirmada fecha/avisa e o contrário só abre se passar no filtro. Perdas podem acontecer. Sem garantia de resultado. BTC 24h, ouro 08:00–22:00 em dias úteis. Timeframes: 30m, 1h e 4h. Ouro: fonte primária OKX pública (XAU-USDT-SWAP); se cair para PAXG, o cartão avisa que os níveis podem diferir ~20–25 do XAUUSD da corretora. Clica em “Desbloquear” num sinal. Confidence score é uma pontuação técnica documentada — não é probabilidade de lucro.</p>
+<h2 id="sinais">Sinais XAU/USD &amp; BTC/USD</h2><p class="muted">FREE: 2 sinais/dia no grupo grátis do Telegram, sem radar · VIP pago: radar + VIP qualidade: tentativas nos dois ativos nas janelas diurnas e poucas operações de qualidade (máx. 2 abertas, 1 por ativo), sem garantir quantidade nem TP3. Até 15 sinais/dia é teto, não promessa. Só abre com confiança ≥68, checklist pelo menos 4/6 a favor e no máx. 1 contra, confluência 3/4 E estrutura a favor, tendência EMA50/MACD e timeframe maior alinhados, gatilho de vela fechada, estrutura não contra e travas de segurança — RSI extremo, preço esticado, resistência/suporte colado, timeframe maior contra, blackout de notícias USD de alto impacto e dados desatualizados. Gestão breakeven/trailing. Reversão confirmada fecha/avisa e o contrário só abre se passar no filtro. Perdas podem acontecer. Sem garantia de resultado. BTC 24h, ouro 08:00–22:00 em dias úteis. Timeframes: 30m, 1h e 4h. Ouro: fonte primária OKX pública (XAU-USDT-SWAP); se cair para PAXG, o cartão avisa que os níveis podem diferir ~20–25 do XAUUSD da corretora. Clica em “Desbloquear” num sinal. Confidence score é uma pontuação técnica documentada — não é probabilidade de lucro.</p>
 <div class="grid" id="signals"></div>
 
 
-<h2 id="radar">🎯 Radar de oportunidades do dia — XAU/USD &amp; BTC/USD</h2>
+<section id="radarLocked" class="card"><h2 id="radar">🔒 Radar — só VIP pago</h2>
+<p class="muted">O radar de oportunidades, o briefing macro e o plano operacional abrem só para quem paga o VIP. <b>FREE não tem radar:</b> são só <b>2 sinais por dia</b> e o grupo grátis no Telegram.</p>
+<p><a href="https://t.me/Tenxinvestpublic" target="_blank" rel="noopener">📲 Grupo grátis no Telegram — Tenxinvestpublic</a></p>
+<p class="muted">VIP vitalício 160 €: 1. Manda mensagem a <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx</a> no Telegram · 2. Envia 160 € conforme as instruções dele · 3. Acesso VIP (radar incluído) após confirmação.</p>
+<p><button class="gold" onclick="document.getElementById('planos').scrollIntoView()">Ver VIP vitalício</button> <button class="ghost" onclick="show('auth')">Entrar</button></p></section>
+<section id="radarVip" class="hidden">
+<h2>🎯 Radar de oportunidades do dia — XAU/USD &amp; BTC/USD <span class="tag">💎 VIP</span></h2>
 <p class="muted">Só os dois ativos reais do BLACK DIAMOND (30m/1h/4h): o radar ordena os setups por relevância técnica (confiança, checklist, volatilidade, volume, espaço), com o que pode mexer o preço, níveis a monitorizar e invalidação. Não são 5 ativos nem promessa de movimento.</p>
 <p><button class="ghost" onclick="loadRadar()">Atualizar radar</button> <span class="muted" id="radarStatus">A carregar radar…</span></p>
 <div class="grid" id="radarBox"></div>
@@ -120,6 +126,7 @@ Suporte: <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx<
 <label class="muted">Risco máximo por operação (%)</label><input id="planRisk" type="number" min="0" max="100" step="0.1" placeholder="ex.: 1">
 <label class="muted">Cotação EUR/USD atual</label><input id="planEurUsd" type="number" min="0.2" max="5" step="0.0001" placeholder="ex.: 1.0500">
 <button onclick="loadPlan()">Construir plano</button><div id="planBox" style="margin-top:12px"></div></div>
+</section>
 
 
 <h2 id="aprendizagem">🎓 Aprendizagem — começar do zero</h2>
@@ -130,8 +137,8 @@ Suporte: <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx<
 <details open><summary>1. O que é a BLACK DIAMOND?</summary>
 <p>A BLACK DIAMOND analisa dois mercados: <b>XAU/USD</b> (ouro contra dólar) e <b>BTC/USD</b> (Bitcoin contra dólar), nos tempos gráficos <b>30m, 1h e 4h</b>. O robô lê velas fechadas, tendência, estrutura, indicadores, notícias e níveis de suporte/resistência. Quando as condições passam o filtro, publica uma ideia de operação com direção e níveis. Quando não passam, retém — ficar de fora também faz parte do plano.</p>
 <ul>
-<li><b>FREE:</b> 2 sinais por dia e grupo público no Telegram.</li>
-<li><b>VIP:</b> mais tentativas e alertas de TP/SL no canal privado; o teto diário não é promessa de quantidade.</li>
+<li><b>FREE:</b> 2 sinais por dia e grupo grátis no Telegram — <b>sem radar</b>.</li>
+<li><b>VIP pago:</b> radar, briefing macro, plano operacional, mais tentativas e alertas de TP/SL no canal privado; o teto diário não é promessa de quantidade.</li>
 <li><b>Confidence score:</b> pontuação técnica de 0 a 100. <b>Não é percentagem de acerto nem probabilidade de lucro.</b></li>
 <li><b>Etiquetas BUY/SELL no gráfico:</b> marcam operações reais já registadas, na hora de abertura. Não são ordens novas nem se movem depois.</li>
 </ul></details>
@@ -177,8 +184,8 @@ Suporte: <a href="https://t.me/leotenx" target="_blank" rel="noopener">@leotenx<
 <div class="card" id="newsBox" style="margin-top:16px">A carregar notícias…</div>
 
 <h2 id="planos">Planos</h2><div class="grid">
-<div class="card"><h3>FREE</h3><p>2 sinais por dia<br>Dashboard + mercados XAU/USD e BTC/USD<br>Telegram FREE</p><button onclick="show('auth')">Começar grátis</button></div>
-<div class="card"><h3>💎 VIP VITALÍCIO — 160 €</h3><p>Pagamento único. VIP qualidade, para sempre: tentativas nos dois ativos nas janelas diurnas e poucas operações de qualidade (máx. 2 abertas, 1 por ativo). Até 15 trades por dia é teto, não promessa, sem garantia de TP3 nem de lucro. BTC decorre 24h; ouro 08:00–22:00 em dias úteis. Operações 30m, 1h e 4h.<br>
+<div class="card"><h3>FREE</h3><p>2 sinais por dia<br>Grupo grátis no Telegram<br>Sem radar</p><button onclick="show('auth')">Começar grátis</button></div>
+<div class="card"><h3>💎 VIP VITALÍCIO — 160 €</h3><p>Pagamento único. VIP qualidade, para sempre: tentativas nos dois ativos nas janelas diurnas e poucas operações de qualidade (máx. 2 abertas, 1 por ativo). Até 15 trades por dia é teto, não promessa, sem garantia de TP3 nem de lucro. BTC decorre 24h; ouro 08:00–22:00 em dias úteis. Operações 30m, 1h e 4h. <b>Radar, briefing macro e plano operacional só VIP.</b><br>
 1. Manda mensagem a <a href="https://t.me/leotenx">@leotenx</a> no Telegram<br>2. Envia <b>160 €</b> de entrada vitalício conforme as instruções dele<br>
 3. Acesso VIP após confirmação.</p><button onclick="vipRequest()">Pedir ativação VIP</button><p id="vipMsg"></p></div></div>
 
@@ -206,7 +213,14 @@ async function loadAdvancedLearning(){const msg=$('learnAdvancedMsg');
  }catch(e){$('learnAdvancedContent').innerHTML='';
   msg.textContent=e.message+' A parte básica continua grátis acima.';
   if(!me)show('auth')}}
-async function refreshMe(){const d=await api('/api/me');me=d.user;
+const isVip=()=>!!(me&&(me.role==='VIP'||me.role==='ADMIN'));
+function applyRadarAccess(){const vip=isVip();
+ $('radarLocked').classList.toggle('hidden',vip);
+ $('radarVip').classList.toggle('hidden',!vip);
+ $('radarNav').textContent=vip?'Radar 💎':'Radar 🔒 VIP';
+ if(vip)loadRadar();
+ else{radarPlans=[];$('radarBox').innerHTML='';$('briefingBox').innerHTML='';$('planBox').innerHTML='';$('planSignals').innerHTML='';$('radarStatus').textContent='Radar só para VIP pago.'}}
+async function refreshMe(){const d=await api('/api/me');me=d.user;applyRadarAccess();
  $('who').textContent=me?`${me.name} · ${me.role} · ${d.usedToday}/${d.limit} hoje`:'';
  $('logoutBtn').classList.toggle('hidden',!me);$('dash').classList.toggle('hidden',!me);
  if(me)$('dashInfo').textContent=`Bem-vindo, ${me.name}. Plano ${me.role}. Sinais usados hoje: ${d.usedToday} de ${d.limit}.`;
@@ -317,7 +331,7 @@ async function loadNews(){$('newsStatus').textContent='A atualizar…';
    :'<p>⚠️ Notícias indisponíveis neste momento. Tenta atualizar daqui a pouco — nunca mostramos notícias inventadas.</p>';
  }catch(e){$('newsStatus').textContent='Notícias indisponíveis: '+e.message;$('newsBox').innerHTML='<p>⚠️ Notícias indisponíveis neste momento.</p>'}}
 let radarPlans=[];
-async function loadRadar(){$('radarStatus').textContent='A atualizar…';
+async function loadRadar(){if(!isVip()){applyRadarAccess();return}$('radarStatus').textContent='A atualizar…';
  try{const d=await api('/api/radar');radarPlans=d.plans||[];
   $('radarStatus').textContent='Atualizado: '+new Date(d.at).toLocaleString('pt-PT');
   $('radarBox').innerHTML=d.radar.top.map((r,i)=>'<div class="card"><h3>#'+(i+1)+' '+esc(r.assetLabel)+' · '+esc(r.timeframe)+' · <span class="'+(r.direction==='BUY'?'buy':'sell')+'">'+esc(r.direction)+'</span></h3>'+
@@ -335,8 +349,9 @@ async function loadRadar(){$('radarStatus').textContent='A atualizar…';
    '<p class="muted">'+esc(b.sectorNote)+' '+esc(b.honesty)+'</p>';
   $('planSignals').innerHTML=market.filter(x=>!x.unavailable).map(x=>'<option value="'+esc(x.asset+' · '+x.timeframe)+'">').join('');
   if(!$('planSignal').value&&market.some(x=>!x.unavailable)){const f=market.find(x=>!x.unavailable);$('planSignal').value=f.asset+' · '+f.timeframe}
- }catch(e){$('radarStatus').textContent='Radar indisponível: '+e.message}}
-async function loadPlan(){const parts=$('planSignal').value.split(' · ');
+ }catch(e){if(/só para VIP|Faz login/.test(e.message)){me=null;applyRadarAccess();refreshMe().catch(()=>{})}
+  else $('radarStatus').textContent='Radar indisponível: '+e.message}}
+async function loadPlan(){if(!isVip()){$('planBox').innerHTML='<p>🔒 Radar e plano operacional só para VIP pago. FREE: 2 sinais/dia no grupo grátis do Telegram.</p>';return}const parts=$('planSignal').value.split(' · ');
  const sig=market.find(x=>x.asset===parts[0]&&x.timeframe===parts[1]&&!x.unavailable);
  if(!sig){$('planBox').innerHTML='<p>Escolhe um setup disponível (atualiza o mercado primeiro).</p>';return}
  try{const d=await api('/api/plan','POST',{signalId:sig.id,capital:Number($('planCapital').value),riskPct:Number($('planRisk').value),eurUsd:Number($('planEurUsd').value)});const p=d.plan;
@@ -351,7 +366,7 @@ async function loadPlan(){const parts=$('planSignal').value.split(' · ');
    '<p><b>'+esc(p.recommendation)+'</b></p>';
  }catch(e){$('planBox').innerHTML='<p>'+esc(e.message)+'</p>'}}
 
-refreshMe();loadMarket().then(loadRadar);loadNews();setInterval(loadMarket,120000);setInterval(loadNews,300000);setInterval(loadRadar,300000);
+refreshMe().catch(()=>applyRadarAccess());loadMarket();loadNews();setInterval(loadMarket,120000);setInterval(loadNews,300000);setInterval(loadRadar,300000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
 </script><canvas id="bgChart" aria-hidden="true"></canvas>
 <script>
